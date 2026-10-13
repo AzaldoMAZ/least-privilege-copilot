@@ -218,3 +218,24 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ------------------------------------------------------------------
+# Least-Privilege Copilot: project-specific rules
+# ------------------------------------------------------------------
+# Secrets: never commit real credentials. .env.example (placeholders only) IS committed.
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+
+# Identity data pulled from the tenant. It contains user names and IDs, so it stays local.
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+
+# Raw Graph exports, logs and audit trails (may contain identifiers)
+logs/
+exports/
+*.log

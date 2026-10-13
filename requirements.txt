@@ -1,0 +1,4 @@
+# Phase 1
+msal>=1.31          # Microsoft's sign-in library: gets access tokens for Microsoft Graph
+requests>=2.32      # calls the Microsoft Graph REST API
+python-dotenv>=1.0  # loads settings and secrets from .env instead of hard-coding them
