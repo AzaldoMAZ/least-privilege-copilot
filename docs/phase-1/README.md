@@ -4,13 +4,13 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–2 done, Step 3 in progress)
+**Status:** In progress (Steps 1–3 done)
 
 | Step | What | Status |
 |---|---|---|
 | 1 | Get the lab tenant | Done |
 | 2 | Lock down the tenant | Done |
-| 3 | GitHub repo with secret scanning from day one | In progress |
+| 3 | GitHub repo with secret scanning from day one | Done |
 | 4 | Explore Microsoft Graph in Graph Explorer | |
 | 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | |
 | 6 | `seed.py`: create ~60 users, groups, nested groups, roles and apps | |
@@ -93,3 +93,21 @@ The Global Admin is a personal Microsoft account, so its sign-in security is man
 - `tools/scan_secrets.py`: pre-commit scanner. Blocks commits containing Entra client secrets, GitHub tokens, private keys, secret/password assignments, tenant IDs, personal email addresses or real `.onmicrosoft.com` domains. It prints only masked previews, never the real value.
 - `tools/install_hook.py`: installs the scanner as `.git/hooks/pre-commit`. Hooks aren't uploaded to GitHub, so it has to run once per clone.
 - **Second layer:** GitHub secret scanning with push protection, because a local hook can be skipped with `--no-verify`.
+
+### Setup and first commit
+
+- **Virtual environment** (`python -m venv .venv`): a private Python setup for this project only, git-ignored.
+- **Dependencies:** 3 requested libraries pulled in 8 more (11 total), including PyJWT, which reads the JWT access tokens Microsoft issues, and cryptography. Even a small project has a software supply chain, so dependencies are listed explicitly in `requirements.txt`.
+- **Safe Git identity:** commits use GitHub's private noreply email, because commit metadata in a public repo is readable by anyone and a file scanner can't see it. GitHub is also set to block pushes that would expose the real email.
+- **First commit:** staged files were reviewed first (11 files, no `.env`, no `.venv`). The hook ran automatically (*11 file(s) checked, nothing found*) before Git saved the commit.
+
+### GitHub Secret Protection and push protection: on
+
+*Repo → Settings → Advanced Security → Secret Protection.* Both are enabled (the page shows **Disable** buttons, meaning they're currently on):
+
+- **Secret Protection:** GitHub continuously scans the repo for known secret formats and alerts on them. For public repos, it also notifies the provider whose secret leaked so it can be revoked.
+- **Push protection:** blocks a push that contains a supported secret type before it lands on GitHub. Unlike the local hook, it runs on GitHub's side, so it can't be skipped from a laptop.
+
+![Secret Protection and push protection on](evidence/step3e-secret-protection-on.png)
+
+**Result:** two independent layers (local pre-commit hook + server-side push protection). A single mistake isn't enough to publish a secret.
