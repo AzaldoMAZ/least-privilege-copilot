@@ -13,7 +13,7 @@
 | 3 | GitHub repo with secret scanning from day one | Done |
 | 4 | Explore Microsoft Graph in Graph Explorer | Done |
 | 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | Done |
-| 6 | `seed.py`: create ~60 users, groups, nested groups, roles and apps | |
+| 6 | `seed.py`: create 60 users, groups, nested groups and roles; roll back; verify | Done |
 | 7 | Plant the mess on purpose, write `answer_key.md` | |
 | 8 | `collect.py`: Graph → SQLite, with paging and throttling handled | |
 | 9 | Phase review, retire the seeder, push | |
@@ -253,13 +253,17 @@ The seeded CEO is a **separate everyday account** from the lab-owner Global Admi
 | Stage | Result |
 |---|---|
 | Offline test (fake Graph) | dry run 0 writes; cancelled apply changed nothing; apply 226 actions; re-run 0 created; teardown deleted 76, left the owner alone, skipped a tampered user |
-| 6a: Dry run on the real tenant | full plan, `failed=0`, zero writes |
+| 6a: Dry run on the real tenant | full plan, `failed=0`, zero writes (audit log: 1,130 `would_create` entries across 5 dry runs, no failures) |
 | 6b: Apply | `created=226 would_create=0 already existed=0 failed=0` |
 | 6c: Verify as the collector | **6/6 PASS**: 60/60 users, all enabled, 59 manager links, 13/13 groups, 90 memberships, 4/4 role assignments |
 
 ![Seed apply](evidence/step6b-seed-apply-success.png)
 
 ![Verify as collector](evidence/step6c-verify-collector-6of6.png)
+
+**Portal check:** Entra admin center → Users shows **61 users found** = 60 seeded + the lab owner. Note the **two "Azaldo Mazibuko" rows**: one is the seeded CEO (everyday account, no admin role), the other is the lab-owner Global Administrator. Same display name, different accounts: exactly why the engine must key on object ID / UPN, never on display name. (Admin account and tenant domain redacted.)
+
+![Portal users list](evidence/step6d-portal-users-redacted.png)
 
 ### Lessons
 
