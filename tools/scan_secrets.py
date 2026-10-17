@@ -78,6 +78,9 @@ BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".ico", ".zip", ".db
 
 def is_placeholder(value: str) -> bool:
     low = value.lower()
+    # Code that *loads* a secret (os.getenv(...), settings["x"], func()) is not a secret.
+    if any(ch in value for ch in "()[]{}") or "getenv" in low or "environ" in low:
+        return True
     if set(low) <= {"x", "-", "0", "*", "."}:
         return True
     return any(hint in low for hint in PLACEHOLDER_HINTS)
