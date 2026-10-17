@@ -4,7 +4,7 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–4 done)
+**Status:** In progress (Steps 1–5 done)
 
 | Step | What | Status |
 |---|---|---|
@@ -12,7 +12,7 @@
 | 2 | Lock down the tenant | Done |
 | 3 | GitHub repo with secret scanning from day one | Done |
 | 4 | Explore Microsoft Graph in Graph Explorer | Done |
-| 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | |
+| 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | Done |
 | 6 | `seed.py`: create ~60 users, groups, nested groups, roles and apps | |
 | 7 | Plant the mess on purpose, write `answer_key.md` | |
 | 8 | `collect.py`: Graph → SQLite, with paging and throttling handled | |
@@ -151,3 +151,65 @@ The Global Admin is a personal Microsoft account, so its sign-in security is man
 ### Decision carried into Phase 2
 
 Dormant-account detection can't use `signInActivity` on the Free tier. Options: start the Entra ID P2 trial right before Phase 2, fall back to free-tier signals (`accountEnabled`, `createdDateTime`, `lastPasswordChangeDateTime`, directory audit events), or both. Either way, each finding records which data it was based on, as part of its stated assumptions.
+
+---
+
+## Step 5: Register the two apps
+
+**Why:** the scripts sign in to Graph **as themselves** (application access, no user). Each job gets its own identity with only the permissions it needs, so the read-only collector never holds write power.
+
+**Key ideas:** an *app registration* is the app's definition. Its *service principal* (enterprise application) is its identity inside the tenant: a **non-human identity**. A *client secret* is its password, shown once and stored only in `.env`.
+
+### Both apps
+
+| | lpc-collector | lpc-seeder |
+|---|---|---|
+| Purpose | read the directory for the engine | create the fake company (Steps 6–7) |
+| Account type | single tenant | single tenant |
+| Redirect URI | none (no human sign-in) | none |
+| Graph application permissions | User.Read.All, Group.Read.All, RoleManagement.Read.Directory, Application.Read.All, AuditLog.Read.All | User.ReadWrite.All, Group.ReadWrite.All, RoleManagement.ReadWrite.Directory, Application.ReadWrite.All |
+| Default `User.Read` (delegated) | removed, no purpose | removed |
+| Secret lifetime | 90 days | **7 days** |
+| Lifetime of the app | permanent | temporary: secret deleted in Step 9 |
+
+**Least-privilege decisions**
+
+- **Directory.Read.All dropped** from the collector's original plan: it's broader than needed, and the five specific permissions cover every need.
+- **Default `User.Read` removed** from both: neither app ever signs in a person. An unused permission is exactly what the engine flags elsewhere.
+- **The seeder is a deliberate privilege-escalation path.** `RoleManagement.ReadWrite.Directory` can assign any role, including Global Administrator, and `Application.ReadWrite.All` can add credentials to any app. Controls: 7-day secret, retired after seeding, and the Phase 2 engine should flag it if it's still present.
+- **Admin consent** was granted only after reviewing each list. Adding permissions only *requests* them; consent is what makes them live. Changing permissions later forces fresh consent.
+- **Known trade-off:** client secrets instead of certificates, for simplicity. Revisit in the Phase 4 hardening review.
+
+![Collector permissions before consent](evidence/step5b-collector-permissions-before-consent.png)
+
+![Collector permissions granted](evidence/step5b-collector-permissions-granted.png)
+
+![Seeder permissions before consent](evidence/step5e-seeder-permissions-before-consent.png)
+
+### Proving each identity: `tools/check_auth.py`
+
+Uses MSAL's **client credentials flow** (client ID + secret → access token, scope `https://graph.microsoft.com/.default`), reads the permissions written in the token's `roles` claim, and calls `GET /users?$top=1`. It never prints the secret or the token.
+
+| | Collector | Seeder |
+|---|---|---|
+| Signed in (application access, no user) | ✅ | ✅ |
+| Token lifetime | 3599 s | 3599 s |
+| Token tenant matches `.env` | True | True |
+| Permissions inside the token | the 5 granted, nothing extra | the 4 granted, nothing extra |
+| `GET /users?$top=1` | 200 OK | 200 OK |
+
+The token, not the portal, is the proof of what an identity can actually do.
+
+![Collector sign-in](evidence/step5d-collector-auth-success.png)
+
+![Seeder sign-in](evidence/step5e-seeder-auth-success.png)
+
+### Lessons from getting `.env` right
+
+- `git check-ignore` passing proves the *rule* exists, not that the file does.
+- Unsaved edits, a leftover placeholder, then a wiped secret line: the script's input validation (rejecting empty and `your-…` values) turned each one into a clear message instead of a confusing Microsoft error.
+- A secret Value is shown once and can never be read back, not even by a Global Admin. If it's lost, delete it and create a new one. Only the **Value** goes in `.env`; the Secret ID is just a label.
+
+### Scanner false positive fixed
+
+`secret = os.getenv(...)` in `check_auth.py` was blocked as a "secret assignment". Values that look like code loading a secret (brackets, `getenv`, `environ`) are now ignored. Re-tested: the helper passes and all 7 planted fake secrets are still blocked. Detection rules need tuning in both directions, which is a lesson for the Phase 2 engine too.
