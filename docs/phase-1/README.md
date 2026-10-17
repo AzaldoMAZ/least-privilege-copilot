@@ -4,14 +4,14 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–3 done)
+**Status:** In progress (Steps 1–4 done)
 
 | Step | What | Status |
 |---|---|---|
 | 1 | Get the lab tenant | Done |
 | 2 | Lock down the tenant | Done |
 | 3 | GitHub repo with secret scanning from day one | Done |
-| 4 | Explore Microsoft Graph in Graph Explorer | |
+| 4 | Explore Microsoft Graph in Graph Explorer | Done |
 | 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | |
 | 6 | `seed.py`: create ~60 users, groups, nested groups, roles and apps | |
 | 7 | Plant the mess on purpose, write `answer_key.md` | |
@@ -111,3 +111,43 @@ The Global Admin is a personal Microsoft account, so its sign-in security is man
 ![Secret Protection and push protection on](evidence/step3e-secret-protection-on.png)
 
 **Result:** two independent layers (local pre-commit hook + server-side push protection). A single mistake isn't enough to publish a secret.
+
+---
+
+## Step 4: Explore Microsoft Graph in Graph Explorer
+
+**Why:** the collector (Step 8) will ask Graph for users, groups, roles and apps. Sending those requests by hand first shows the real shape of the data and what each kind of failure looks like.
+
+**Key ideas**
+
+- **Request anatomy:** `GET https://graph.microsoft.com/v1.0/users`: method (`GET` reads), version (`v1.0` stable, `beta` can change), resource (`/me`, `/users`, `/organization`, …).
+- **Delegated vs application access:** Graph Explorer acts *as the signed-in user* (delegated). It can do only the overlap of what the user may do and what the user consented to for that app. The seeder and collector will use *application* access: they act as themselves, limited to what an admin granted them.
+- **Tenant targeting:** with a personal Microsoft account as admin, open Graph Explorer as `.../graph-explorer?tenant=<primary-domain>` so it queries the tenant, not the personal account.
+
+### Results from my own tenant
+
+| Request | Result | What it taught |
+|---|---|---|
+| `/v1.0/me` | **200 OK** | One user object (`$metadata#users/$entity`). Graph returns a default subset of fields; others need `$select` |
+| `/v1.0/users` pasted in the browser address bar | **`InvalidAuthenticationToken`: "Access token is empty."** | No token = Graph doesn't know who's asking. **Authentication** failure. The collector must send a token on every request |
+| `/v1.0/user` (typo) | **400 `BadRequest`**: "Resource not found for the segment 'user'." | The request itself was wrong. Graph doesn't guess |
+| `/v1.0/users` | **403 `Authorization_RequestDenied`**: "Insufficient privileges…" | Signed in as Global Admin and still refused: the app hadn't been consented `User.Read.All`. **Authorization** failure. Admin power doesn't flow into apps automatically |
+| `/v1.0/users` after consenting `User.Read.All` | **200 OK** | A collection (`$metadata#users`) inside a `value` list |
+| `/v1.0/organization` | **200 OK**: `displayName: "TechsaConnect Lab"` | Proves which tenant is being queried. The collector will record this with every snapshot |
+| `/v1.0/users?$select=displayName,accountEnabled,signInActivity` | **403 `Authentication_RequestFromNonPremiumTenantOrB2CTenant`**: "Tenant is not a B2C tenant and doesn't have premium license" | Permission granted, still blocked: a **licence** limit. Entra ID Free can't return last sign-in times |
+
+![401: no token](evidence/step4b-401-no-token.png)
+
+![403: not consented](evidence/step4b-403-forbidden.png)
+
+![403: premium licence needed for signInActivity](evidence/step4d-signin-activity-needs-premium.png)
+
+### Lessons
+
+- **Only consent to what the current query needs.** Graph Explorer offered one-click consent to `Directory.ReadWrite.All` and `Organization.ReadWrite.All`. That ease is exactly how real tenants end up with over-powered apps.
+- **Tokens carry the permissions they were issued with.** After a consent change, get a fresh token (re-run, or sign out and in).
+- **Three different causes of a 403:** missing consent, missing licence, missing role. The error code tells them apart.
+
+### Decision carried into Phase 2
+
+Dormant-account detection can't use `signInActivity` on the Free tier. Options: start the Entra ID P2 trial right before Phase 2, fall back to free-tier signals (`accountEnabled`, `createdDateTime`, `lastPasswordChangeDateTime`, directory audit events), or both. Either way, each finding records which data it was based on, as part of its stated assumptions.
