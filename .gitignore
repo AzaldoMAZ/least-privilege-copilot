@@ -235,6 +235,9 @@ data/*
 *.db
 *.sqlite
 
+# Seeding manifests list every object ID created in the tenant (rollback records)
+seed_manifest*.json
+
 # Raw Graph exports, logs and audit trails (may contain identifiers)
 logs/
 exports/

@@ -1,0 +1,14 @@
+# Keep secrets and tenant data out of Cursor's AI features (indexing, chat context, autocomplete).
+# .gitignore stops files reaching GitHub; this stops them reaching an AI model.
+.env
+.env.*
+!.env.example
+data/
+logs/
+exports/
+*.db
+*.sqlite
+*.pem
+*.pfx
+*.key
+seed_manifest*.json

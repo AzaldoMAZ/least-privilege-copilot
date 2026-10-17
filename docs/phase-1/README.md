@@ -4,7 +4,7 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–5 done)
+**Status:** In progress (Steps 1–6 done)
 
 | Step | What | Status |
 |---|---|---|
@@ -213,3 +213,56 @@ The token, not the portal, is the proof of what an identity can actually do.
 ### Scanner false positive fixed
 
 `secret = os.getenv(...)` in `check_auth.py` was blocked as a "secret assignment". Values that look like code loading a secret (brackets, `getenv`, `environ`) are now ignored. Re-tested: the helper passes and all 7 planted fake secrets are still blocked. Detection rules need tuning in both directions, which is a lesson for the Phase 2 engine too.
+
+## Step 6: Build the clean TechsaConnect Lab company
+
+The engine needs a realistic directory to analyse. Step 6 builds a **clean, sensible** baseline company; Step 7 plants problems on purpose and records them in `answer_key.md`, so every finding can be checked against a known truth.
+
+### The design (`seeding/company.py`, data only)
+
+| Item | What was built |
+|---|---|
+| People | 60 fake employees, 4 offices (JHB HQ, PTA, CPT, DBN), 7 departments, employee IDs `TCL-1001`… |
+| Reporting tree | 59 manager links under the CEO (Azaldo Mazibuko) |
+| Groups | 13 security groups: 7 `DEPT-*`, `All-Staff` (nests the 7 department groups), `Managers`, `Finance-Payments-Create`, `Finance-Payments-Approve`, `IT-Helpdesk`, `IT-Admins` |
+| Admin roles | Helpdesk Administrator → 3 Helpdesk Technicians; User Administrator → IT Manager |
+
+Roles are assigned to individual users because role-assignable groups need Entra ID P1. Every seeded user carries `companyName = TechsaConnect Lab (seeded)` so seeded objects can always be told apart from real ones.
+
+The seeded CEO is a **separate everyday account** from the lab-owner Global Administrator. Separating daily and admin accounts is standard practice, and it means the engine must identify people by account, not by display name.
+
+### Code
+
+| File | Purpose |
+|---|---|
+| `lpc/graph.py` | Shared Graph client: app sign-in with token refresh, retries on 429 (honours `Retry-After`) and 5xx, short 404 retry for replication delay, paging via `@odata.nextLink` |
+| `seed.py` | Creates users → managers → groups → memberships → roles as `lpc-seeder` |
+| `teardown.py` | Rollback plan: deletes only what the manifest says `seed.py` created, after re-checking each live object |
+| `tools/verify_seed.py` | Read-only check as `lpc-collector` that the live tenant matches the design |
+
+### Safety (the "safe execution" requirement)
+
+- **Dry run by default**; writes need `--apply` **and** a typed `APPLY` (teardown: `DELETE`).
+- **Idempotent**: checks before creating; a re-run creates nothing twice.
+- **Manifest** (`seed_manifest.json`) records every created object ID; **audit log** (`logs/seed_log.jsonl`) records every action, skip and failure. Both are git-ignored.
+- **Rollback with re-checks**: teardown skips (and keeps on the manifest) anything that no longer looks seeded, refuses a tenant mismatch, and deletes in the order roles → groups → users. Deleted objects stay in Entra's recycle bin for 30 days.
+- **Passwords**: random 24 characters, force change at next sign-in, never printed or stored.
+
+### Results
+
+| Stage | Result |
+|---|---|
+| Offline test (fake Graph) | dry run 0 writes; cancelled apply changed nothing; apply 226 actions; re-run 0 created; teardown deleted 76, left the owner alone, skipped a tampered user |
+| 6a: Dry run on the real tenant | full plan, `failed=0`, zero writes |
+| 6b: Apply | `created=226 would_create=0 already existed=0 failed=0` |
+| 6c: Verify as the collector | **6/6 PASS**: 60/60 users, all enabled, 59 manager links, 13/13 groups, 90 memberships, 4/4 role assignments |
+
+![Seed apply](evidence/step6b-seed-apply-success.png)
+
+![Verify as collector](evidence/step6c-verify-collector-6of6.png)
+
+### Lessons
+
+- **Don't let a tool grade its own work.** The seeder's success message came from the seeder. Verification ran as a *different*, read-only identity, which also proves the collector can see everything the Copilot will need.
+- **The scanner works on the author too:** an example domain in a help message was blocked and replaced with a placeholder.
+- **AI editors are a leak path:** `.gitignore` protects GitHub, not Cursor. `.cursorignore` keeps `.env`, data, logs and manifests away from AI features.
