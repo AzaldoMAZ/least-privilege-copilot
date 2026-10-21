@@ -2,7 +2,7 @@
 
 An AI-assisted Identity and Access Management (IAM) analyst for Microsoft Entra ID. It reads a tenant through Microsoft Graph, works out what each identity can really do, flags risky access, and proposes least-privilege fixes. A human must approve every fix before it runs.
 
-> **Status: Phase 1 of 4 in progress.** The lab tenant, the two Graph app identities, the company seeder, rollback and independent verification are built and tested against a real Entra ID tenant. The collector, risk engine and AI layer are **not built yet**. See [Roadmap](#roadmap).
+> **Status: Phase 1 of 4 complete.** The lab tenant, two Graph app identities, the company seeder, rollback, planted misconfigurations with an answer key, and a read-only collector that snapshots the tenant into SQLite are built and verified against a real Entra ID tenant. The risk engine (Phase 2) and AI layer (Phase 3) are **not built yet**. See [Roadmap](#roadmap).
 
 ## The problem
 
@@ -46,6 +46,8 @@ A detected attack path is a hypothesis, not proof. Every finding will record its
 | `tools/verify_seed.py` | Read-only check, run as the collector, that the live tenant matches the design | Yes, 6/6 checks passed |
 | `answer_key.md` | Ground truth for grading: 8 planted misconfigurations (leavers, excessive roles, direct and nested SoD conflicts, an over-privileged app, an expiring secret, an app-ownership escalation path) plus 4 legitimate items that must not be flagged | — |
 | `tools/verify_plant.py` | Read-only check, run as the collector, that every answer-key item is live in the tenant | Yes, 18/18 checks passed |
+| `collect.py` + `lpc/db.py` | Read-only collector: snapshots users (with managers), groups, direct memberships, role definitions and assignments, app registrations, credential **metadata** (never values or hints), app owners, service principals and app permissions into a provider-neutral SQLite schema. Every run is a new snapshot | Yes, 507-row snapshot |
+| `tools/inspect_db.py` | Prints the latest snapshot as readable tables, offline | Yes |
 | `tools/scan_secrets.py` + `install_hook.py` | Pre-commit hook that blocks client secrets, tokens, private keys, tenant IDs, personal emails and real `*.onmicrosoft.com` domains | Yes |
 
 ### Least-privilege app identities
@@ -65,9 +67,9 @@ What a portal page says is not proof. The proof is the permissions written into 
 | App | Graph application permissions | Secret lifetime | Purpose |
 |---|---|---|---|
 | `lpc-collector` | `User.Read.All`, `Group.Read.All`, `RoleManagement.Read.Directory`, `Application.Read.All`, `AuditLog.Read.All` | 90 days | Permanent, read-only. The only identity the Copilot will use |
-| `lpc-seeder` | `User.ReadWrite.All`, `Group.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `Application.ReadWrite.All` | 7 days | Temporary. It builds the lab and is retired at the end of Phase 1 |
+| `lpc-seeder` | `User.ReadWrite.All`, `Group.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `Application.ReadWrite.All` | ~90 days (see note) | Temporary. Built the lab, then **retired**: its secret was deleted at the end of Phase 1 |
 
-The seeder is deliberately powerful (`RoleManagement.ReadWrite.Directory` alone is a path to Global Administrator). That's why it's a separate identity with a short-lived secret, and why it gets retired rather than reused.
+The seeder is deliberately powerful (`RoleManagement.ReadWrite.Directory` alone is a path to Global Administrator). That's why it's a separate identity, and why it was retired rather than reused. **Note:** the plan was a 7-day secret, but when the secret was recreated in Step 5 it was given ~90 days. The collector's own snapshot exposed the mismatch (85 days left on a write identity), which brought the retirement forward. The secret is now deleted, and if the seeder is ever needed again (for example for `teardown.py`), it gets a fresh 7-day secret that is deleted after use.
 
 ### Seeding the lab company
 
@@ -99,7 +101,8 @@ The seeder's own success message is not treated as proof. `verify_seed.py` signs
 | HTTP | `requests` |
 | Configuration | `python-dotenv` and a git-ignored `.env` |
 | Repository security | Custom pre-commit secret scanner, GitHub Secret Protection with push protection |
-| Planned | SQLite (tenant snapshot), an LLM for explanations (Phase 3) |
+| Storage | SQLite (Python standard library), provider-neutral schema ready for a future Okta collector |
+| Planned | An LLM for explanations (Phase 3) |
 
 ## Prerequisites
 
@@ -140,7 +143,7 @@ In the Entra admin center, go to **App registrations → New registration**. Cho
 | `LAB_DOMAIN` | Entra ID → Overview → Primary domain (`yourtenant.onmicrosoft.com`) |
 | `COLLECTOR_CLIENT_ID` / `COLLECTOR_CLIENT_SECRET` | The `lpc-collector` app's Overview page and its secret Value |
 | `SEEDER_CLIENT_ID` / `SEEDER_CLIENT_SECRET` | The `lpc-seeder` app's Overview page and its secret Value |
-| `DB_PATH` | Snapshot location for the planned collector (default `data/tenant.db`) |
+| `DB_PATH` | Where `collect.py` writes the SQLite snapshot (default `data/tenant.db`, git-ignored) |
 
 `.env` is git-ignored and listed in `.cursorignore`, so AI code editors can't read it either.
 
@@ -165,6 +168,13 @@ python tools/verify_seed.py
 # 5. Roll back: dry run first, then delete (you must type DELETE to confirm)
 python teardown.py
 python teardown.py --apply
+
+# 6. Check the planted problems are live (read-only)
+python tools/verify_plant.py
+
+# 7. Snapshot the whole tenant into SQLite, then look inside it (read-only)
+python collect.py
+python tools/inspect_db.py
 ```
 
 Output markers used by `seed.py`: `+` created, `~` would be created (dry run), `=` already existed, `!` failed. The run ends with a totals line, for example:
@@ -204,6 +214,8 @@ Done. created=226  would_create=0  already existed=0  failed=0
 | `verify_seed.py` as the collector | Real lab tenant | 6/6 checks passed |
 | Dry run, cancelled apply, apply, re-run, teardown dry run and apply, tamper test | In-memory fake Graph during development | 0 writes on dry run. Re-run created 0. Teardown deleted 76, left a pre-existing account untouched, and skipped a seeded user altered outside the tool |
 | `scan_secrets.py` | Local | Blocks planted fake secrets. Known false positives (`os.getenv(...)`, example domains) fixed |
+| `verify_plant.py` as the collector | Real lab tenant | 18/18 checks passed (all 8 planted problems live, all 4 legitimate items intact) |
+| `collect.py` + `inspect_db.py` | Fake Graph, then real lab tenant | Snapshot of 507 rows. Counts reconcile with the seed plus the planted changes (61 users, 15 groups, 95 direct memberships, 7 role assignments, 11 app permissions). Credential hints confirmed not stored |
 
 **Not tested yet:** `teardown.py` has not been run against the real tenant. The fake-Graph test harness isn't part of the repository yet, and there's no automated test suite or CI.
 
@@ -214,16 +226,19 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 ```
 .
 ├── lpc/
-│   └── graph.py            # shared Microsoft Graph client (auth, retries, paging)
+│   ├── graph.py            # shared Microsoft Graph client (auth, retries, paging)
+│   └── db.py               # provider-neutral SQLite snapshot schema
 ├── seeding/
 │   └── company.py          # the fictional company design, data only
 ├── seed.py                 # builds the lab company (dry run by default)
 ├── teardown.py             # manifest-based rollback
+├── collect.py              # read-only tenant snapshot → SQLite
 ├── answer_key.md           # planted problems: the engine's grading sheet
 ├── tools/
 │   ├── check_auth.py       # proves an app identity from its token
 │   ├── verify_seed.py      # read-only verification as the collector
 │   ├── verify_plant.py     # read-only check of the planted problems
+│   ├── inspect_db.py       # view the latest snapshot
 │   ├── scan_secrets.py     # pre-commit secret scanner
 │   └── install_hook.py     # installs the scanner as a git hook
 ├── docs/
@@ -237,7 +252,8 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 
 ## Limitations
 
-- **Phase 1 only.** There's no collector, risk engine, AI layer, approval queue or executor yet. The architecture diagram marks these as planned.
+- **Phase 1 only.** There's no risk engine, AI layer, approval queue or executor yet. The architecture diagram marks these as planned.
+- **The collector stores direct memberships only.** Effective (nested) membership is deliberately left for the engine to compute. Delegated permission grants (`oauth2PermissionGrants`) and sign-in data aren't collected yet.
 - **Sign-in activity needs a premium licence.** On Entra ID Free, `signInActivity` returns `403 Authentication_RequestFromNonPremiumTenantOrB2CTenant`, so dormant-account detection will need another data source or a trial licence. This will be decided at the start of Phase 2.
 - **Role-assignable groups need Entra ID P1,** so the lab assigns admin roles to individual users instead of groups.
 - The apps authenticate with client secrets, not certificates.
@@ -247,7 +263,7 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 
 | Phase | Focus | Status |
 |---|---|---|
-| 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | In progress (Steps 1–7 of 9 done) |
+| 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | **Complete** |
 | 2 | Risk detection engine (deterministic, no AI) | Planned |
 | 3 | Copilot: AI explanations, human approval queue, safe executor | Planned |
 | 4 | Attack the Copilot (prompt injection), audit, before/after report | Planned |

@@ -4,7 +4,7 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–7 done)
+**Status:** Complete (Steps 1–9 done, 21 October 2026)
 
 | Step | What | Status |
 |---|---|---|
@@ -15,8 +15,8 @@
 | 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | Done |
 | 6 | `seed.py`: create 60 users, groups, nested groups and roles; roll back; verify | Done |
 | 7 | Plant the mess on purpose, write `answer_key.md` | Done |
-| 8 | `collect.py`: Graph → SQLite, with paging and throttling handled | |
-| 9 | Phase review, retire the seeder, push | |
+| 8 | `collect.py`: Graph → SQLite, with paging and throttling handled | Done |
+| 9 | Phase review, retire the seeder, push | Done |
 
 ---
 
@@ -169,14 +169,14 @@ Dormant-account detection can't use `signInActivity` on the Free tier. Options: 
 | Redirect URI | none (no human sign-in) | none |
 | Graph application permissions | User.Read.All, Group.Read.All, RoleManagement.Read.Directory, Application.Read.All, AuditLog.Read.All | User.ReadWrite.All, Group.ReadWrite.All, RoleManagement.ReadWrite.Directory, Application.ReadWrite.All |
 | Default `User.Read` (delegated) | removed, no purpose | removed |
-| Secret lifetime | 90 days | **7 days** |
+| Secret lifetime | 90 days | planned **7 days**; actually ~90 days after the Step 5 re-creation (found in Step 8, secret deleted in Step 9) |
 | Lifetime of the app | permanent | temporary: secret deleted in Step 9 |
 
 **Least-privilege decisions**
 
 - **Directory.Read.All dropped** from the collector's original plan: it's broader than needed, and the five specific permissions cover every need.
 - **Default `User.Read` removed** from both: neither app ever signs in a person. An unused permission is exactly what the engine flags elsewhere.
-- **The seeder is a deliberate privilege-escalation path.** `RoleManagement.ReadWrite.Directory` can assign any role, including Global Administrator, and `Application.ReadWrite.All` can add credentials to any app. Controls: 7-day secret, retired after seeding, and the Phase 2 engine should flag it if it's still present.
+- **The seeder is a deliberate privilege-escalation path.** `RoleManagement.ReadWrite.Directory` can assign any role, including Global Administrator, and `Application.ReadWrite.All` can add credentials to any app. Controls: short-lived secret (planned), retired after seeding, and the Phase 2 engine should flag it if it's still present.
 - **Admin consent** was granted only after reviewing each list. Adding permissions only *requests* them; consent is what makes them live. Changing permissions later forces fresh consent.
 - **Known trade-off:** client secrets instead of certificates, for simplicity. Revisit in the Phase 4 hardening review.
 
@@ -329,3 +329,63 @@ The risk engine needs something to find, and a way to be graded. Eight realistic
 - **Grade both ways.** An answer key with "must not flag" items measures false alarms as well as catches.
 - **Secrets pages: take screenshots only after reloading.** A secret's value is displayed once at creation, so a screenshot taken straight after creating it can capture part of it.
 - **Hand-made objects aren't in the seed manifest,** so `teardown.py` won't remove them. The answer key records how to undo each one.
+
+## Step 8: The collector (`collect.py`)
+
+The engine shouldn't query Microsoft live for every question. `collect.py` signs in as the **read-only** collector and copies the tenant into a local SQLite file (`data/tenant.db`, git-ignored). The engine reads that snapshot: fast, offline, repeatable, and comparable over time.
+
+### Design
+
+| Decision | Why |
+|---|---|
+| Read-only identity only | The collector can't change the tenant, even by mistake |
+| **Snapshots**, never overwrites | Every run gets a new `snapshot_id`, so runs can be compared ("what changed since last week?"), the basis of access reviews |
+| **Provider-neutral schema** (`lpc/db.py`) | Tables are named after identity concepts (`identities`, `groups`, `memberships`, `roles`, `role_assignments`, `apps`, `app_credentials`, `app_owners`, `service_principals`, `app_permissions`), each with a `provider` column (`entra`). An Okta collector can fill the same tables later |
+| **Direct memberships only** | Effective (nested) membership is left for the engine to compute, so the engine has to prove it can find P5 by itself |
+| **Credential metadata only** | Name, type, start and end dates. Secret values are never returned by Graph, and the 3-character `hint` Graph does return is deliberately **not stored** |
+| App permissions for **our own** apps | Service principals whose owner organisation is this tenant. Microsoft's ~160 built-in service principals are recorded but their grants are out of scope |
+| Paging and throttling | Handled by `lpc/graph.py` (`@odata.nextLink`, HTTP 429 + `Retry-After`) |
+| Failure handling | A failed run marks its snapshot `failed`, so the engine only ever reads `complete` snapshots |
+
+### Result
+
+![collect.py snapshot](evidence/step8a-collect-snapshot.png)
+
+*Snapshot #1: 507 rows. Every count reconciles with Steps 6 and 7: 61 users (60 + lab owner), 15 groups (13 + 2 planted), 95 direct memberships (90 + 5 planted), 7 role assignments (4 + 2 planted + lab owner), 11 app permissions (collector 5, seeder 4, HR-Sync 1, Legacy-Automation 1).*
+
+`tools/inspect_db.py` prints the snapshot as readable tables, offline. Every planted problem is visible in the raw data, and Fatima is correctly **absent** from the approvers' direct members:
+
+![inspect_db.py](evidence/step8b-inspect-db.png)
+
+### The collector caught a real documentation error
+
+The credentials table showed **`lpc-seeder` secret expires 2027-01-15 (85 days left)**. The plan and the docs said 7 days. When the seeder secret had to be recreated in Step 5, it was given ~90 days. The most powerful identity in the lab had a long-lived secret while the documentation said otherwise. **Lesson: trust the data, not the docs.** This is exactly the class of drift the project exists to catch.
+
+## Step 9: Phase review and retiring the seeder
+
+**Retire the seeder.** Its job (Steps 6–7) is done, and a powerful secret with 85 days left is exactly what the engine is meant to flag.
+
+1. Deleted the `lpc-seeder` client secret in the portal.
+2. Cleared `SEEDER_CLIENT_SECRET` in `.env` (done without printing any values).
+3. **Proved it with data:** a new snapshot shows only two credentials left (HR-Sync, which is planted, and lpc-collector). The seeder app and its consented permissions still exist, but nobody can authenticate as it.
+
+![Seeder secret removed](evidence/step9-seeder-secret-removed.png)
+
+If the seeder is ever needed again (for example for `teardown.py`), create a fresh **7-day** secret, use it, and delete it again.
+
+### Requirements check (Phase 1 scope)
+
+| Requirement | Phase 1 evidence |
+|---|---|
+| Real identity data | A real Entra ID tenant with 60 seeded identities, 8 planted problems, and a read-only collector snapshotting it through Microsoft Graph |
+| Risk detection | Ground truth ready: `answer_key.md` (P1–P8, N1–N4). Detection itself is Phase 2 |
+| Human approval | Every write so far was a human action: typed `APPLY` / `DELETE`, or a click in the portal |
+| Safe execution | Dry run by default, idempotency, manifest rollback, tenant guard, re-check before delete, JSONL audit log |
+| AI security controls | Read and write identities separated; the Copilot will only ever get the read-only collector. `.cursorignore` keeps secrets from AI editors |
+
+### Carried into Phase 2
+
+- Detect P1–P8 from the snapshot alone, including nested membership (P5) and the ownership path (P8). Report N1–N4 as clean.
+- Decide the dormant-account approach without premium sign-in data.
+- Check whether built-in roles can now be assigned to groups on the free tier (the portal suggests so).
+- Flag the retired-but-still-consented `lpc-seeder` as informational.
