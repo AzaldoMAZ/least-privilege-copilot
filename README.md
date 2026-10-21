@@ -44,6 +44,8 @@ A detected attack path is a hypothesis, not proof. Every finding will record its
 | `seed.py` | Builds that company through Graph. Dry run by default, idempotent, records created objects in a manifest, writes a JSONL audit log | Yes, 226 objects created, 0 failed |
 | `teardown.py` | Rollback. Deletes only objects listed in the manifest, after re-checking that each live object still looks seeded | Offline test only (see [Testing](#testing-and-verification)) |
 | `tools/verify_seed.py` | Read-only check, run as the collector, that the live tenant matches the design | Yes, 6/6 checks passed |
+| `answer_key.md` | Ground truth for grading: 8 planted misconfigurations (leavers, excessive roles, direct and nested SoD conflicts, an over-privileged app, an expiring secret, an app-ownership escalation path) plus 4 legitimate items that must not be flagged | — |
+| `tools/verify_plant.py` | Read-only check, run as the collector, that every answer-key item is live in the tenant | Yes, 18/18 checks passed |
 | `tools/scan_secrets.py` + `install_hook.py` | Pre-commit hook that blocks client secrets, tokens, private keys, tenant IDs, personal emails and real `*.onmicrosoft.com` domains | Yes |
 
 ### Least-privilege app identities
@@ -217,9 +219,11 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 │   └── company.py          # the fictional company design, data only
 ├── seed.py                 # builds the lab company (dry run by default)
 ├── teardown.py             # manifest-based rollback
+├── answer_key.md           # planted problems: the engine's grading sheet
 ├── tools/
 │   ├── check_auth.py       # proves an app identity from its token
 │   ├── verify_seed.py      # read-only verification as the collector
+│   ├── verify_plant.py     # read-only check of the planted problems
 │   ├── scan_secrets.py     # pre-commit secret scanner
 │   └── install_hook.py     # installs the scanner as a git hook
 ├── docs/
@@ -243,7 +247,7 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 
 | Phase | Focus | Status |
 |---|---|---|
-| 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | In progress (Steps 1–6 of 9 done) |
+| 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | In progress (Steps 1–7 of 9 done) |
 | 2 | Risk detection engine (deterministic, no AI) | Planned |
 | 3 | Copilot: AI explanations, human approval queue, safe executor | Planned |
 | 4 | Attack the Copilot (prompt injection), audit, before/after report | Planned |

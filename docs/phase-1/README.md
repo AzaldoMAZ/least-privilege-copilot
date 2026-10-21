@@ -4,7 +4,7 @@
 
 **Requirement covered:** Real identity data.
 
-**Status:** In progress (Steps 1–6 done)
+**Status:** In progress (Steps 1–7 done)
 
 | Step | What | Status |
 |---|---|---|
@@ -14,7 +14,7 @@
 | 4 | Explore Microsoft Graph in Graph Explorer | Done |
 | 5 | Register two apps: temporary seeder (write), permanent collector (read-only) | Done |
 | 6 | `seed.py`: create 60 users, groups, nested groups and roles; roll back; verify | Done |
-| 7 | Plant the mess on purpose, write `answer_key.md` | |
+| 7 | Plant the mess on purpose, write `answer_key.md` | Done |
 | 8 | `collect.py`: Graph → SQLite, with paging and throttling handled | |
 | 9 | Phase review, retire the seeder, push | |
 
@@ -270,3 +270,62 @@ The seeded CEO is a **separate everyday account** from the lab-owner Global Admi
 - **Don't let a tool grade its own work.** The seeder's success message came from the seeder. Verification ran as a *different*, read-only identity, which also proves the collector can see everything the Copilot will need.
 - **The scanner works on the author too:** an example domain in a help message was blocked and replaced with a placeholder.
 - **AI editors are a leak path:** `.gitignore` protects GitHub, not Cursor. `.cursorignore` keeps `.env`, data, logs and manifests away from AI features.
+
+## Step 7: Plant known problems and write the answer key
+
+The risk engine needs something to find, and a way to be graded. Eight realistic misconfigurations were planted **by hand in the Entra admin center**, so each one was seen being created. Each one is written down in [`answer_key.md`](../../answer_key.md) with its severity and the assumptions behind it. The answer key also lists four legitimate items that must **not** be flagged, so false alarms can be measured as well as catches.
+
+| ID | Planted problem | How it was planted |
+|---|---|---|
+| P1 | Leavers still active | New group `HR-Leavers` holding Johan Botha and Tumelo Sithole. Both accounts left enabled, and Tumelo keeps `Finance-Payments-Create` |
+| P2 | Excessive admin role | Refilwe Moloi (sales rep) given **User Administrator** |
+| P3 | Developer with Global Admin | Priya Naidoo (Software Developer) given **Global Administrator** |
+| P4 | SoD conflict, direct | Bongani Ndlovu (Payments Clerk) added to `Finance-Payments-Approve` |
+| P5 | SoD conflict, hidden by nesting | New group `Finance-Month-End` (holding Fatima Ebrahim) added *inside* `Finance-Payments-Approve` |
+| P6 | Over-privileged app | App `HR-Sync` given **Directory.ReadWrite.All** with admin consent |
+| P7 | Secret about to expire | `HR-Sync` secret set to expire 7 days after planting |
+| P8 | Escalation path to Global Admin | App `Legacy-Automation` given **RoleManagement.ReadWrite.Directory**, owned by Thabo Letsoalo (Support Agent) |
+
+![Leaver still enabled](evidence/step7a-leaver-still-enabled.png)
+
+*P1: Tumelo is on HR's leavers list, but Account enabled is still Yes, with his job, department and manager unchanged.*
+
+![User Administrator holders](evidence/step7b-user-admin-sales-rep-redacted.png)
+
+*P2: the same role held by the IT Manager (legitimate) and a sales rep (planted). The role is the same, so the engine has to judge it against the job. Sign-in names redacted.*
+
+![Global Administrator holders](evidence/step7c-global-admin-developer-redacted.png)
+
+*P3: two Global Administrators, the lab owner (deliberate) and a developer (planted).*
+
+![Approvers: direct members](evidence/step7e-approve-direct-members.png)
+
+![Approvers: all members](evidence/step7e-approve-all-members.png)
+
+*P5: Direct members shows 3 people and a group. All members (transitive) reveals Fatima Ebrahim. A review of direct membership alone misses her.*
+
+![HR-Sync permissions](evidence/step7f-hr-sync-directory-readwrite.png)
+
+*P6: an app that only needs to read users holds Directory.ReadWrite.All, with admin consent granted.*
+
+![Legacy-Automation permissions](evidence/step7h-legacy-automation-rolemanagement.png)
+
+![Legacy-Automation owner](evidence/step7h-legacy-automation-owner-redacted.png)
+
+*P8: the app can assign any directory role, and a Support Agent owns it. Owner → adds a secret → signs in as the app → makes himself Global Administrator. Thabo holds no admin role, so a role-only review misses the path.*
+
+### Verification
+
+`tools/verify_plant.py` signs in as the read-only collector and runs 18 checks against the live tenant: every planted problem (including that Fatima is *not* a direct approver but *is* an effective one, and that Thabo holds no role himself), and the four legitimate items.
+
+![verify_plant.py 18 of 18](evidence/step7i-verify-plant-18of18.png)
+
+*18/18 checks passed. Nothing was changed.*
+
+### Lessons
+
+- **Effective access is not the same as direct access.** The portal's Direct members and All members tabs show it plainly: P5 is invisible in one and obvious in the other.
+- **The most dangerous path involved no admin role at all.** P8 runs through app ownership and an app permission, so role reviews alone miss it.
+- **Grade both ways.** An answer key with "must not flag" items measures false alarms as well as catches.
+- **Secrets pages: take screenshots only after reloading.** A secret's value is displayed once at creation, so a screenshot taken straight after creating it can capture part of it.
+- **Hand-made objects aren't in the seed manifest,** so `teardown.py` won't remove them. The answer key records how to undo each one.
