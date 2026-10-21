@@ -37,6 +37,10 @@ KIND = {  # @odata.type -> neutral member kind
     "#microsoft.graph.device": "device",
     "#microsoft.graph.orgContact": "contact",
 }
+CREDENTIAL_FIELDS = {  # Graph field name -> neutral credential kind (field names only, no credentials)
+    "passwordCredentials": "secret",
+    "keyCredentials": "certificate",
+}
 
 
 def now() -> str:
@@ -110,8 +114,8 @@ def main() -> int:
                       for a in apps], "app registrations")
         creds = []
         for a in apps:
-            for kind, key in (("secret", "passwordCredentials"), ("certificate", "keyCredentials")):
-                for c in a.get(key) or []:
+            for field, kind in CREDENTIAL_FIELDS.items():
+                for c in a.get(field) or []:
                     # deliberately NOT stored: secretText (never returned anyway) and hint
                     creds.append({**base(), "app_object_id": a["id"], "key_id": c["keyId"], "kind": kind,
                                   "name": c.get("displayName"), "starts_at": c.get("startDateTime"),
