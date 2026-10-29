@@ -2,7 +2,7 @@
 
 An AI-assisted Identity and Access Management (IAM) analyst for Microsoft Entra ID. It reads a tenant through Microsoft Graph, works out what each identity can really do, flags risky access, and proposes least-privilege fixes. A human must approve every fix before it runs.
 
-> **Status: Phase 1 of 4 complete.** The lab tenant, two Graph app identities, the company seeder, rollback, planted misconfigurations with an answer key, and a read-only collector that snapshots the tenant into SQLite are built and verified against a real Entra ID tenant. The risk engine (Phase 2) and AI layer (Phase 3) are **not built yet**. See [Roadmap](#roadmap).
+> **Status: Phase 2 of 4 complete.** The lab tenant, read-only collector, and a deterministic risk engine are built and verified against a real Entra ID tenant. The engine scores **8/8 planted problems caught, 0/4 false alarms** against its answer key. The AI layer (Phase 3) is **not built yet**. See [Roadmap](#roadmap).
 
 ## The problem
 
@@ -28,12 +28,12 @@ A detected attack path is a hypothesis, not proof. Every finding will record its
 ## Architecture
 
 <p align="center">
-  <img src="docs/images/01-architecture.png" alt="Least-Privilege Copilot architecture" width="620">
+  <img src="docs/images/01-architecture.png" alt="Least-Privilege Copilot architecture" width="900">
 </p>
 
-*Figure 1. Target architecture. Green parts are built and verified, amber dashed parts are next, grey parts are planned. Two separate app identities sign in with the OAuth 2.0 client credentials flow: a temporary write identity (`lpc-seeder`) builds the lab, and a permanent read-only identity (`lpc-collector`) is the only one the Copilot will use.*
+*Figure 1. Architecture after Phase 1. Dashed boxes are built or planned, and the blue box is the current focus. Two separate app identities sign in with the OAuth 2.0 client credentials flow: a temporary write identity (`lpc-seeder`, now retired) built the lab, and a permanent read-only identity (`lpc-collector`) is the only one the engine and Copilot use. Approved changes return to Entra ID only through human approval and the safe executor.*
 
-## What is implemented (Phase 1)
+## What is implemented (Phases 1 and 2)
 
 | Component | What it does | Verified |
 |---|---|---|
@@ -91,11 +91,45 @@ The seeder's own success message is not treated as proof. `verify_seed.py` signs
 
 *Figure 6. Entra admin center → Users: 61 users, which is 60 seeded plus the lab owner. There are two "Azaldo Mazibuko" accounts: the seeded CEO (an everyday account with no admin role) and the lab-owner Global Administrator. They share a display name but are different accounts, so the engine has to identify people by object ID or UPN. Sign-in names and the admin account are redacted.*
 
+## Risk engine (Phase 2)
+
+`engine.py` reads the latest snapshot and `policy.toml`, runs six deterministic detectors (no AI), and writes `data/findings.json`. It never talks to Microsoft and never changes anything.
+
+| Rule | Detects | How |
+|---|---|---|
+| R1 | Leavers still active | Members of HR's leaver group whose accounts are still enabled. High if they still hold roles or SoD-relevant groups |
+| R2 | Admin roles that don't match the job | Every role assignment compared with `roles.allowed_by_job_title` in the policy. Roles granted to groups are expanded to their effective members. Approved owner accounts (object IDs in `.env`) are reported as Info |
+| R3 | Segregation-of-duties conflicts | People who are **effective** members of both sides of a conflicting group pair. Flags "hidden by nesting" when a nested group is involved |
+| R4 | Over-privileged apps | Apps holding dangerous Microsoft Graph application permissions. The project's own tool identities are reported as Info |
+| R5 | Credentials expiring or expired | App secrets or certificates within the warning window (30 days), or already expired |
+| R6 | Escalation paths | Users who **own** an app that can assign directory roles, so they could reach Global Administrator without holding any role |
+
+**Effective access** (`lpc/access.py`): the collector stores only direct memberships. The engine follows groups inside groups breadth-first, with loop protection, and keeps the shortest path for each person, so every finding can say *how* access is reached:
+
+```text
+Fatima Ebrahim -> Finance-Month-End -> Finance-Payments-Approve
+Thabo Letsoalo -> owns -> Legacy-Automation -> RoleManagement.ReadWrite.Directory -> can assign Global Administrator
+```
+
+Every finding records **evidence**, **assumptions**, **what was not checked** and a **confidence** level, plus a suggested fix. Areas the free tier can't see (sign-in activity, Conditional Access) are reported as **coverage gaps**, not silently skipped.
+
+### Graded against the answer key
+
+`grade.py` compares the findings with `answer_key.json`: planted problems caught (P1–P8), legitimate setups wrongly flagged (N1–N4), and anything unexpected. The grader was also tested with deliberately broken findings to prove it reports misses and false alarms.
+
+![Grade: perfect score](docs/images/08-engine-grade-perfect-score.png)
+
+*Figure 8. `python grade.py` on the real tenant: 8/8 caught, 0/4 false alarms, 0 unexpected.*
+
+![Risk report](docs/images/09-risk-report.png)
+
+*Figure 9. `python report.py` turns the findings into a readable HTML report: severity counts, then one card per finding with evidence, assumptions, what wasn't checked, the access path and a suggested fix.*
+
 ## Technology stack
 
 | Area | Used |
 |---|---|
-| Language | Python 3.9+ (developed on Windows with PowerShell) |
+| Language | Python 3.11+ (uses the built-in `tomllib`; developed on Windows with PowerShell) |
 | Identity platform | Microsoft Entra ID (Free tier), Microsoft Graph REST API v1.0 |
 | Authentication | OAuth 2.0 client credentials through [MSAL for Python](https://github.com/AzureAD/microsoft-authentication-library-for-python) (`msal`) |
 | HTTP | `requests` |
@@ -107,7 +141,7 @@ The seeder's own success message is not treated as proof. `verify_seed.py` signs
 ## Prerequisites
 
 - A **test** Microsoft Entra ID tenant where you are Global Administrator. Never use an organisation's production tenant without written permission.
-- Python 3.9 or later, and Git.
+- Python 3.11 or later, and Git.
 - Two app registrations in that tenant (below).
 
 ## Installation
@@ -144,6 +178,7 @@ In the Entra admin center, go to **App registrations → New registration**. Cho
 | `COLLECTOR_CLIENT_ID` / `COLLECTOR_CLIENT_SECRET` | The `lpc-collector` app's Overview page and its secret Value |
 | `SEEDER_CLIENT_ID` / `SEEDER_CLIENT_SECRET` | The `lpc-seeder` app's Overview page and its secret Value |
 | `DB_PATH` | Where `collect.py` writes the SQLite snapshot (default `data/tenant.db`, git-ignored) |
+| `LAB_OWNER_OBJECT_IDS` | Object IDs (comma-separated) of approved Global Admin accounts such as the lab owner or break-glass. Kept out of Git; the engine reports them as Info instead of findings |
 
 `.env` is git-ignored and listed in `.cursorignore`, so AI code editors can't read it either.
 
@@ -175,6 +210,12 @@ python tools/verify_plant.py
 # 7. Snapshot the whole tenant into SQLite, then look inside it (read-only)
 python collect.py
 python tools/inspect_db.py
+
+# 8. Run the risk engine, grade it, and produce the readable report (offline, read-only)
+python tools/show_access.py "Finance-Payments-Approve"   # direct vs effective members
+python engine.py
+python grade.py
+python report.py                                       # writes exports/risk-report.html
 ```
 
 Output markers used by `seed.py`: `+` created, `~` would be created (dry run), `=` already existed, `!` failed. The run ends with a totals line, for example:
@@ -217,6 +258,10 @@ Done. created=226  would_create=0  already existed=0  failed=0
 | `verify_plant.py` as the collector | Real lab tenant | 18/18 checks passed (all 8 planted problems live, all 4 legitimate items intact) |
 | `collect.py` + `inspect_db.py` | Fake Graph, then real lab tenant | Snapshot of 507 rows. Counts reconcile with the seed plus the planted changes (61 users, 15 groups, 95 direct memberships, 7 role assignments, 11 app permissions). Credential hints confirmed not stored |
 
+| `show_access.py` | Fake snapshot (incl. two groups containing each other), then real tenant | Fatima found as a NESTED approver with her full path. Loop handled without hanging |
+| `engine.py` | Fake lab snapshot, then real tenant (snapshot #4) | 12 findings: 3 Critical, 5 High, 2 Medium, 2 Info. Identical on both |
+| `grade.py` | Real findings, plus deliberately tampered findings | Real: 8/8 caught, 0/4 false alarms, 0 unexpected. Tampered: correctly reported 7/8 and 1 false alarm |
+
 **Not tested yet:** `teardown.py` has not been run against the real tenant. The fake-Graph test harness isn't part of the repository yet, and there's no automated test suite or CI.
 
 The full step-by-step record for Phase 1, including the failures along the way, is in [`docs/phase-1/README.md`](docs/phase-1/README.md).
@@ -227,18 +272,25 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 .
 ├── lpc/
 │   ├── graph.py            # shared Microsoft Graph client (auth, retries, paging)
-│   └── db.py               # provider-neutral SQLite snapshot schema
+│   ├── db.py               # provider-neutral SQLite snapshot schema
+│   ├── access.py           # effective access: nested groups with paths
+│   └── rules.py            # the six detectors (R1–R6)
 ├── seeding/
 │   └── company.py          # the fictional company design, data only
 ├── seed.py                 # builds the lab company (dry run by default)
 ├── teardown.py             # manifest-based rollback
 ├── collect.py              # read-only tenant snapshot → SQLite
-├── answer_key.md           # planted problems: the engine's grading sheet
+├── engine.py               # risk engine: six detectors → data/findings.json
+├── grade.py                # scores the findings against answer_key.json
+├── report.py               # readable HTML report → exports/risk-report.html
+├── policy.toml             # the rules the engine checks against
+├── answer_key.md / .json   # planted problems: the engine's grading sheet
 ├── tools/
 │   ├── check_auth.py       # proves an app identity from its token
 │   ├── verify_seed.py      # read-only verification as the collector
 │   ├── verify_plant.py     # read-only check of the planted problems
 │   ├── inspect_db.py       # view the latest snapshot
+│   ├── show_access.py      # direct vs effective members of a group
 │   ├── scan_secrets.py     # pre-commit secret scanner
 │   └── install_hook.py     # installs the scanner as a git hook
 ├── docs/
@@ -252,7 +304,9 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 
 ## Limitations
 
-- **Phase 1 only.** There's no risk engine, AI layer, approval queue or executor yet. The architecture diagram marks these as planned.
+- **No AI layer, approval queue or executor yet** (Phase 3). The architecture diagram marks these as planned.
+- **The engine knows only what the policy tells it.** Role-vs-job checks rely on accurate job titles and an up-to-date `policy.toml`.
+- **Graded against a small, known answer key** (8 planted problems in a 60-person lab). That proves the rules work, not that they cover every real-world risk.
 - **The collector stores direct memberships only.** Effective (nested) membership is deliberately left for the engine to compute. Delegated permission grants (`oauth2PermissionGrants`) and sign-in data aren't collected yet.
 - **Sign-in activity needs a premium licence.** On Entra ID Free, `signInActivity` returns `403 Authentication_RequestFromNonPremiumTenantOrB2CTenant`, so dormant-account detection will need another data source or a trial licence. This will be decided at the start of Phase 2.
 - **Role-assignable groups need Entra ID P1,** so the lab assigns admin roles to individual users instead of groups.
@@ -264,7 +318,7 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 | Phase | Focus | Status |
 |---|---|---|
 | 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | **Complete** |
-| 2 | Risk detection engine (deterministic, no AI) | Planned |
+| 2 | Risk detection engine (deterministic, no AI): effective access, six detectors, findings with assumptions, grading, report | **Complete** (8/8, 0 false alarms) |
 | 3 | Copilot: AI explanations, human approval queue, safe executor | Planned |
 | 4 | Attack the Copilot (prompt injection), audit, before/after report | Planned |
 

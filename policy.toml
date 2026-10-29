@@ -1,0 +1,88 @@
+# policy.toml - the rules of TechsaConnect Lab, written down so the risk engine can check them.
+#
+# The engine never guesses what is "allowed". It compares the tenant snapshot with this file.
+# Change the policy here, not in the code. An auditor can read this without reading Python.
+
+[meta]
+company = "TechsaConnect Lab"
+version = 1
+
+
+# ---------------------------------------------------------------------------
+# 1. Admin roles: which jobs may hold which directory roles.
+#    Anything not listed here is NOT allowed for that job.
+# ---------------------------------------------------------------------------
+[roles.allowed_by_job_title]
+"Helpdesk Technician" = ["Helpdesk Administrator"]
+"IT Manager"          = ["User Administrator"]
+
+# Roles that are dangerous enough to deserve a higher severity.
+[roles.privileged]
+critical = ["Global Administrator", "Privileged Role Administrator", "Privileged Authentication Administrator"]
+high     = ["User Administrator", "Application Administrator", "Cloud Application Administrator",
+            "Authentication Administrator", "Groups Administrator", "Exchange Administrator"]
+
+# Accounts allowed to hold Global Administrator (for example the lab owner or a break-glass account).
+# Their object IDs are kept OUT of Git: put them in .env as  LAB_OWNER_OBJECT_IDS=id1,id2
+# They are reported as "informational" (standing Global Admin), never as a planted problem.
+[roles.exempt]
+env_variable = "LAB_OWNER_OBJECT_IDS"
+
+
+# ---------------------------------------------------------------------------
+# 2. Leavers: HR's list of people who have left.
+#    Anyone in this group must be disabled and hold no access.
+# ---------------------------------------------------------------------------
+[leavers]
+hr_group = "HR-Leavers"
+
+
+# ---------------------------------------------------------------------------
+# 3. Segregation of duties (SoD): group pairs nobody may be in at the same time.
+#    Checked on EFFECTIVE membership (groups inside groups are unpacked).
+# ---------------------------------------------------------------------------
+[[sod]]
+name     = "Supplier payments: create vs approve"
+group_a  = "Finance-Payments-Create"
+group_b  = "Finance-Payments-Approve"
+severity = "High"
+why      = "One person could create a payment to a fake supplier and approve it themselves."
+
+
+# ---------------------------------------------------------------------------
+# 4. App permissions: Microsoft Graph application permissions that are dangerous.
+# ---------------------------------------------------------------------------
+[apps]
+# Can change the directory, or grant themselves more power.
+critical_permissions = ["RoleManagement.ReadWrite.Directory", "AppRoleAssignment.ReadWrite.All",
+                        "Application.ReadWrite.All"]
+high_permissions     = ["Directory.ReadWrite.All", "User.ReadWrite.All", "Group.ReadWrite.All",
+                        "Mail.ReadWrite", "Files.ReadWrite.All", "Sites.ReadWrite.All"]
+
+# Our own tool's identities. Their permissions are known and reviewed, so they are
+# reported as informational, not as findings.
+known_tool_apps = ["lpc-collector", "lpc-seeder"]
+
+# A secret or certificate expiring within this many days is flagged. Already expired = flagged too.
+credential_warning_days = 30
+
+
+# ---------------------------------------------------------------------------
+# 5. Escalation paths: who can reach Global Administrator without holding it.
+# ---------------------------------------------------------------------------
+[paths]
+# An app holding any of these can assign directory roles, so whoever controls the app
+# (its owners) can make themselves Global Administrator.
+role_granting_permissions = ["RoleManagement.ReadWrite.Directory", "AppRoleAssignment.ReadWrite.All"]
+
+
+# ---------------------------------------------------------------------------
+# 6. What this engine can't see on Entra ID Free (reported as coverage gaps, not findings).
+# ---------------------------------------------------------------------------
+[[coverage_gaps]]
+area   = "Dormant accounts"
+reason = "Last sign-in time (signInActivity) needs Entra ID P1/P2. Returned 403 on this tenant."
+
+[[coverage_gaps]]
+area   = "Conditional Access and MFA strength"
+reason = "Conditional Access needs P1. Findings assume no extra sign-in controls block the risky access."
