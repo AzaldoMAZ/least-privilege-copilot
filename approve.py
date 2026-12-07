@@ -34,6 +34,8 @@ import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from lpc.signing import SigningError, check_key, sign, verify
+
 PROPOSALS = Path("data/proposals.json")
 FINDINGS = Path("data/findings.json")
 DECISIONS = Path("data/decisions.json")
@@ -114,6 +116,9 @@ def needs_decision(p: dict, d: dict | None) -> str | None:
         return "the finding changed since your last decision"
     if d["decision"] == "skipped":
         return "skipped earlier"
+    if d["decision"] == "approved" and d.get("status") == "waiting_for_execution" and not verify(d, p):
+        return ("!! SIGNATURE INVALID: never signed, or edited after approval (possible tampering). "
+                "Check the target before approving again")
     if d["decision"] == "exception" and d.get("status") == "expired":
         return f"EXCEPTION EXPIRED on {nice_date(d['expires_at'])}"
     return None
@@ -193,11 +198,18 @@ def main() -> int:
     if not PROPOSALS.exists():
         print("No data/proposals.json yet. Run  python explain.py  first.")
         return 1
+    try:
+        check_key()                       # every decision is signed (Phase 4: tamper-evident approvals)
+    except SigningError as e:
+        print(e)
+        return 1
     cfg = tomllib.loads(Path("policy.toml").read_text(encoding="utf-8"))
     days = int(cfg.get("approval", {}).get("exception_days", 10))
 
     proposals = load_json(PROPOSALS, {})["proposals"]
-    titles = {f["id"]: f["title"] for f in load_json(FINDINGS, {"findings": []})["findings"]}
+    all_findings = load_json(FINDINGS, {"findings": []})["findings"]
+    titles = {f["id"]: f["title"] for f in all_findings}
+    subject_of = {f["id"]: f["subject_id"] for f in all_findings}
     decisions = load_json(DECISIONS, {})
 
     if args.as_of and not args.status:
@@ -241,6 +253,13 @@ def main() -> int:
         fid = p["finding_id"]
         title = titles.get(fid, p["rule"])
         show(p, title, why, n, len(queue))
+        if subject_of.get(fid) and p["target"]["subject_id"] != subject_of[fid]:
+            # Phase 4: the proposal's target must be the engine's subject. If not, proposals.json was edited.
+            print("  !! BLOCKED: this proposal's target ID is not the person/app the engine found. "
+                  "proposals.json was edited (possible tampering). It cannot be approved; re-run explain.py.")
+            audit("blocked_target_mismatch", finding_id=fid, subject_name=p["subject_name"], by=name,
+                  text=f"{p['subject_name']}: approval blocked, proposal target differs from the engine's finding.")
+            continue
         while True:
             choice = ask("  Decision [a/e/s/q]: ").lower()
             if choice in ("a", "e", "s", "q"):
@@ -253,7 +272,8 @@ def main() -> int:
         prev = decisions.get(fid, {})
         rec = {"finding_id": fid, "proposal_id": p["proposal_id"], "fingerprint": p["fingerprint"],
                "rule": p["rule"], "severity": p["severity"], "subject_name": p["subject_name"],
-               "action": p["action"], "decided_by": name, "decided_at": iso(t),
+               "action": p["action"], "target_id": p["target"]["subject_id"], "target_key": p["target"]["key"],
+               "decided_by": name, "decided_at": iso(t),
                "history": prev.get("history", [])}
 
         if choice == "a":
@@ -280,6 +300,7 @@ def main() -> int:
             text = f"{p['subject_name']}: skipped by {name}."
             print("  Skipped.")
 
+        rec["signature"] = sign(rec)              # breaks if decisions.json or the proposal is edited later
         rec["history"].append({"at": iso(t), "event": rec["decision"], "by": name, "text": text})
         decisions[fid] = rec
         save_json(DECISIONS, decisions)           # saved after every single decision

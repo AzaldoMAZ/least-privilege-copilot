@@ -36,6 +36,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from lpc.graph import GraphClient, GraphError
+from lpc.signing import SigningError, check_key, verify as verify_signature
 
 PROPOSALS = Path("data/proposals.json")
 DECISIONS = Path("data/decisions.json")
@@ -86,7 +87,11 @@ def plan(reader: GraphClient, p: dict) -> dict:
     if p["action"] == "remove_app_owner":
         app = find_app(reader, p["target"]["key"])
         owners = reader.get(f"/applications/{app['id']}/owners?$select=id,displayName") or {}
-        if uid not in {o["id"] for o in owners.get("value", [])}:
+        names = {o["id"]: o.get("displayName") for o in owners.get("value", [])}
+        if uid in names and names[uid] != p["subject_name"]:
+            raise Stop(f"TARGET MISMATCH: that owner ID belongs to '{names[uid]}', not '{p['subject_name']}'. "
+                       f"Possible tampering; nothing done.")
+        if uid not in names:
             raise Stop(f"{p['subject_name']} is no longer an owner of {app['displayName']} (already fixed?)")
         return {
             "describe": f"Remove {p['subject_name']} as an owner of the app '{app['displayName']}'",
@@ -98,6 +103,9 @@ def plan(reader: GraphClient, p: dict) -> dict:
         }
     if p["action"] == "disable_user":
         u = reader.get(f"/users/{uid}?$select=id,displayName,accountEnabled") or {}
+        if u.get("displayName") != p["subject_name"]:
+            raise Stop(f"TARGET MISMATCH: that object ID belongs to '{u.get('displayName')}', not "
+                       f"'{p['subject_name']}'. Possible tampering; nothing done.")
         if u.get("accountEnabled") is False:
             raise Stop(f"{p['subject_name']} is already disabled")
         return {
@@ -134,6 +142,11 @@ def main() -> int:
     args = ap.parse_args()
 
     load_dotenv()
+    try:
+        check_key()
+    except SigningError as e:
+        print(e)
+        return 1
     protected = {x.strip() for x in os.getenv("LAB_OWNER_OBJECT_IDS", "").split(",") if x.strip()}
     proposals = {p["finding_id"]: p for p in load(PROPOSALS, {"proposals": []})["proposals"]}
     decisions = load(DECISIONS, {})
@@ -164,6 +177,11 @@ def main() -> int:
         if p is None or p["fingerprint"] != d["fingerprint"]:
             print("    SKIP: the finding changed since it was approved. Run approve.py again.\n")
             continue
+        if not verify_signature(d, p):
+            print("    REFUSED: the approval's signature is missing or doesn't match. decisions.json or "
+                  "proposals.json was changed outside approve.py. Nothing done; approve it again.\n")
+            audit("refused_bad_signature", finding_id=fid, subject_name=name, action=d.get("action"), by=operator)
+            continue
         if d["action"] not in SUPPORTED:
             print("    MANUAL FOR NOW: this fix needs a choice the script won't guess. Do it in the portal.\n")
             continue
@@ -174,6 +192,8 @@ def main() -> int:
             step = plan(reader, p)
         except Stop as e:
             print(f"    SKIP: {e}\n")
+            if "MISMATCH" in str(e):
+                audit("refused_target_mismatch", finding_id=fid, subject_name=name, action=d["action"], by=operator)
             continue
         except GraphError as e:
             print(f"    SKIP: could not re-check the tenant ({e.status} {e.code})\n")
