@@ -59,7 +59,8 @@ def main() -> int:
     for p in key["must_find"]:
         hits, was_fixed = [], []
         for subj in p["subjects"]:
-            match = [x for x in real if x["rule"] == p["rule"] and x["subject_name"] == subj
+            same = (lambda n: n.startswith(subj)) if p.get("match") == "prefix" else (lambda n: n == subj)
+            match = [x for x in real if x["rule"] == p["rule"] and same(x["subject_name"])
                      and all(x["tags"].get(k) == v for k, v in p.get("require_tag", {}).items())]
             done = not match and (p["rule"], subj) in fixed
             hits.append(bool(match) or done)

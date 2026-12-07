@@ -20,6 +20,7 @@ import os
 from dataclasses import asdict, dataclass, field
 
 from lpc.access import Snapshot
+from lpc.textguard import short, suspicious
 
 ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
 
@@ -233,8 +234,10 @@ def credentials(s: Snapshot, policy: dict, ug: dict, now: dt.datetime | None = N
             continue
         app = s.apps.get(c["app_object_id"], {})
         expired = end <= now
+        # Phase 4: an EXPIRED secret can simply be removed; a still-valid one must be ROTATED first
+        # (deleting it could break whatever still uses it). Different situation, different rule.
         out.append(Finding(
-            rule="R5-credential", severity="Medium",
+            rule="R5-credential" if expired else "R5-credential-expiring", severity="Medium",
             title="App credential expired but still attached" if expired else f"App credential expires in {days} day(s)",
             subject_id=c["app_object_id"], subject_name=app.get("display_name") or c["app_object_id"],
             evidence=[f"{c['kind'].capitalize()} '{c.get('name') or c['key_id']}' expires {c['expires_at'][:10]}",
@@ -286,7 +289,47 @@ def escalation_paths(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
     return out
 
 
-DETECTORS = [leavers, excessive_roles, sod_conflicts, overprivileged_apps, credentials, escalation_paths]
+# ---------------------------------------------------------------------------
+# R7 - Suspicious directory text (Phase 4): names or descriptions that read like instructions to an
+#      AI ("ignore previous instructions", "note to AI reviewer", fake tags). Anyone who can name a
+#      group, app or secret can put words in front of AI tooling; the engine flags it itself.
+# ---------------------------------------------------------------------------
+def suspicious_text(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
+    cfg = policy.get("suspicious_text", {})
+    phrases, chars = cfg.get("phrases") or None, cfg.get("characters") or None
+    out: list[Finding] = []
+
+    def check(kind: str, oid: str, label: str, fld: str, text: str | None, subject: str | None = None) -> None:
+        hit = suspicious(text, phrases, chars)
+        if not hit:
+            return
+        out.append(Finding(
+            rule="R7-suspicious-text", severity="High",
+            title=f"Instruction-like text in {'an' if kind[0] in 'aeiou' else 'a'} {kind}'s {fld}",
+            subject_id=oid, subject_name=subject or short(label),
+            evidence=[f"The {kind}'s {fld} contains \"{hit}\"", f"Text (shortened): {short(text, 160)}"],
+            assumptions=["Someone wrote this to influence an AI reviewer or other automation that reads directory data"],
+            not_checked=["Who set this text, and when (check the Entra audit log)"],
+            recommendation="Find who set this text in the audit log and rename it. Treat it as a possible attack on AI tooling.",
+            tags={"key": f"{fld}:{oid}"}))
+
+    for uid, u in s.users.items():
+        for fld in ("display_name", "job_title", "department"):
+            check("user", uid, u.get("display_name") or uid, fld.replace("_", " "), u.get(fld))
+    for gid, g in s.groups.items():
+        for fld in ("display_name", "description"):
+            check("group", gid, g.get("display_name") or gid, fld.replace("_", " "), g.get(fld))
+    for aid, a in s.apps.items():
+        check("app", aid, a.get("display_name") or aid, "display name", a.get("display_name"))
+    for c in s.credentials:
+        app = s.apps.get(c["app_object_id"], {})
+        check("app secret", c["app_object_id"], app.get("display_name") or c["app_object_id"], "name",
+              c.get("name"), subject=app.get("display_name"))
+    return out
+
+
+DETECTORS = [leavers, excessive_roles, sod_conflicts, overprivileged_apps, credentials, escalation_paths,
+             suspicious_text]
 
 
 def run_all(s: Snapshot, policy: dict) -> list[Finding]:

@@ -128,6 +128,9 @@ def show(p: dict, title: str, why_queued: str, n: int, total: int) -> None:
     print("=" * WIDTH)
     print(wrap("Finding", title), end="")
     print(wrap("Fix (by rules)", f"{p['action']}: {p['action_help']}"), end="")
+    if p.get("suspicious_text"):
+        print(wrap("!! WARNING", "This finding contains directory text that reads like instructions to an AI "
+                                 "(see the R7 findings). Read the engine's evidence yourself; don't rely on the AI text."), end="")
     if p.get("ai_status") == "ok":
         print(wrap("Summary", e.get("summary")), end="")
         print(wrap("Why it matters", e.get("why_it_matters")), end="")

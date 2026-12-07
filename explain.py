@@ -49,6 +49,7 @@ import sys
 import tomllib
 
 from lpc.llm import LLMError, make_llm
+from lpc.textguard import suspicious
 
 POLICY = "policy.toml"
 FINDINGS = os.path.join("data", "findings.json")
@@ -158,7 +159,9 @@ def anchors(f: dict) -> set[str]:
     if key and key not in {"perm", "leaver", "tool"} and not re.fullmatch(r"[0-9a-f-]{36}", key):
         out.add(key)
     out.discard(f["subject_name"])
-    return out
+    # Phase 4: directory text is attacker-controlled. Never make the AI repeat a name that reads like
+    # an instruction, or an unusually long one: a junk name must not be able to force a rejection.
+    return {a for a in out if len(a) <= 80 and not suspicious(a)}
 
 
 def build_prompt(f: dict, action: str, help_: dict) -> str:
@@ -329,6 +332,7 @@ def main() -> int:
             "action_help": help_.get(action, ""),
             "explanation": draft,
             "engine_recommendation": f.get("recommendation", ""),
+            "suspicious_text": suspicious(finding_text(f)) is not None,   # shown as a warning in approve.py
             "ai_status": "ok" if draft else "ai_failed",
             "ai_reject_reason": None if draft else reason,
             "model": model,

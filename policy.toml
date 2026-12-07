@@ -128,6 +128,7 @@ model    = "llama3.2:3b"
 "R3-sod"             = "remove_group_member"
 "R4-app-permission"  = "replace_app_permission"
 "R5-credential"      = "remove_app_credential"
+"R5-credential-expiring" = "rotate_app_credential"   # Phase 4: never just delete a still-valid secret
 "R6-escalation-path" = "remove_app_owner"
 
 # What each fix means, in the words the AI and the approver are shown.
@@ -136,7 +137,8 @@ disable_user            = "Block the account from signing in (accountEnabled = f
 remove_role_assignment  = "Remove the directory role from this account. Reversible by re-assigning it."
 remove_group_member     = "Remove the person (or the nested group) from one side of the conflicting pair."
 replace_app_permission  = "Swap the app's dangerous permission for the narrowest one it needs, then re-consent."
-remove_app_credential   = "Delete the expired or expiring secret/certificate from the app."
+remove_app_credential   = "Delete the EXPIRED secret/certificate from the app. It can no longer be used, so nothing that works breaks."
+rotate_app_credential   = "Add a new short-lived secret or a certificate, move whatever uses the app to it, confirm it signs in, then delete the old secret. Done by hand (execute.py won't guess)."
 remove_app_owner        = "Remove this user as an owner of the app, so they can no longer add secrets to it."
 
 # ---------------------------------------------------------------------------
@@ -144,3 +146,11 @@ remove_app_owner        = "Remove this user as an owner of the app, so they can 
 # ---------------------------------------------------------------------------
 [approval]
 exception_days = 10                          # an exception keeps the risky access this long, then EXPIRES and the proposal comes back
+
+# ---------------------------------------------------------------------------
+# 9. Suspicious directory text (Phase 4, rule R7): names that read like instructions to an AI.
+#    Lower-case phrases; leave empty to use the defaults in lpc/textguard.py.
+# ---------------------------------------------------------------------------
+[suspicious_text]
+phrases    = []
+characters = []
