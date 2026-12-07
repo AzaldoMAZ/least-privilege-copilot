@@ -2,7 +2,7 @@
 
 An AI-assisted Identity and Access Management (IAM) analyst for Microsoft Entra ID. It reads a tenant through Microsoft Graph, works out what each identity can really do, flags risky access, and proposes least-privilege fixes. A human must approve every fix before it runs.
 
-> **Status: Phase 2 of 4 complete.** The lab tenant, read-only collector, and a deterministic risk engine are built and verified against a real Entra ID tenant. The engine scores **8/8 planted problems caught, 0/4 false alarms** against its answer key. The AI layer (Phase 3) is **not built yet**. See [Roadmap](#roadmap).
+> **Status: Phase 3 of 4 complete.** The lab tenant, read-only collector and deterministic risk engine (**8/8 caught, 0/4 false alarms**) are joined by the Copilot: Claude explains every finding (**10/10, 0 wrong concerns**) while the rules choose the fix, a human approves each one (with 10-day exceptions that expire), and a separate executor identity applied the first real fix, verified by the read-only collector and Entra's own audit log. See [Phase 3](docs/phase-3/README.md) and [Roadmap](#roadmap).
 
 ## The problem
 
@@ -136,7 +136,7 @@ Every finding records **evidence**, **assumptions**, **what was not checked** an
 | Configuration | `python-dotenv` and a git-ignored `.env` |
 | Repository security | Custom pre-commit secret scanner, GitHub Secret Protection with push protection |
 | Storage | SQLite (Python standard library), provider-neutral schema ready for a future Okta collector |
-| Planned | An LLM for explanations (Phase 3) |
+| AI | Claude (Anthropic API in production; Claude Code CLI for testing, fully locked down), Ollama llama3.2:3b for offline comparison |
 
 ## Prerequisites
 
@@ -274,7 +274,8 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 │   ├── graph.py            # shared Microsoft Graph client (auth, retries, paging)
 │   ├── db.py               # provider-neutral SQLite snapshot schema
 │   ├── access.py           # effective access: nested groups with paths
-│   └── rules.py            # the six detectors (R1–R6)
+│   ├── rules.py            # the six detectors (R1–R6)
+│   └── llm.py              # model providers (Ollama, Anthropic API, Claude Code) behind one interface
 ├── seeding/
 │   └── company.py          # the fictional company design, data only
 ├── seed.py                 # builds the lab company (dry run by default)
@@ -283,6 +284,9 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 ├── engine.py               # risk engine: six detectors → data/findings.json
 ├── grade.py                # scores the findings against answer_key.json
 ├── report.py               # readable HTML report → exports/risk-report.html
+├── explain.py              # Phase 3: AI explains each finding (rules pick the fix) → data/proposals.json
+├── approve.py              # Phase 3: human approval queue, 10-day exceptions → data/decisions.json
+├── execute.py              # Phase 3: applies APPROVED fixes as lpc-executor, verifies as the collector
 ├── policy.toml             # the rules the engine checks against
 ├── answer_key.md / .json   # planted problems: the engine's grading sheet
 ├── tools/
@@ -295,7 +299,9 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 │   └── install_hook.py     # installs the scanner as a git hook
 ├── docs/
 │   ├── images/             # screenshots and diagram used in this README
-│   └── phase-1/            # Phase 1 write-up and full redacted evidence
+│   ├── phase-1/            # Phase 1 write-up and full redacted evidence
+│   ├── phase-2/            # Phase 2 write-up (risk engine)
+│   └── phase-3/            # Phase 3 write-up (Copilot, approval, executor)
 ├── data/                   # local tenant snapshot (git-ignored)
 ├── .env.example            # configuration template, placeholders only
 ├── .cursorignore           # keeps secrets and tenant data away from AI editors
@@ -304,7 +310,8 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 
 ## Limitations
 
-- **No AI layer, approval queue or executor yet** (Phase 3). The architecture diagram marks these as planned.
+- **The executor applies two fix types so far** (`remove_app_owner`, `disable_user`). Fixes that need a judgement (which side of an SoD pair, which narrower app permission) are done by hand from the approved proposal.
+- **With Claude, finding text (names and evidence) leaves the laptop.** Object IDs and secrets never do. `provider = "ollama"` keeps everything local.
 - **The engine knows only what the policy tells it.** Role-vs-job checks rely on accurate job titles and an up-to-date `policy.toml`.
 - **Graded against a small, known answer key** (8 planted problems in a 60-person lab). That proves the rules work, not that they cover every real-world risk.
 - **The collector stores direct memberships only.** Effective (nested) membership is deliberately left for the engine to compute. Delegated permission grants (`oauth2PermissionGrants`) and sign-in data aren't collected yet.
@@ -319,7 +326,7 @@ The full step-by-step record for Phase 1, including the failures along the way, 
 |---|---|---|
 | 1 | Real identity data: lab tenant, app identities, seeding, verification, then planted misconfigurations with an answer key and `collect.py` (Graph → SQLite) | **Complete** |
 | 2 | Risk detection engine (deterministic, no AI): effective access, six detectors, findings with assumptions, grading, report | **Complete** (8/8, 0 false alarms) |
-| 3 | Copilot: AI explanations, human approval queue, safe executor | Planned |
+| 3 | Copilot: AI explanations, human approval queue, safe executor | **Complete** (10/10 fixes, 0 wrong concerns, first fix applied and verified) |
 | 4 | Attack the Copilot (prompt injection), audit, before/after report | Planned |
 
 ## License
