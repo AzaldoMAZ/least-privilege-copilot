@@ -138,3 +138,9 @@ remove_group_member     = "Remove the person (or the nested group) from one side
 replace_app_permission  = "Swap the app's dangerous permission for the narrowest one it needs, then re-consent."
 remove_app_credential   = "Delete the expired or expiring secret/certificate from the app."
 remove_app_owner        = "Remove this user as an owner of the app, so they can no longer add secrets to it."
+
+# ---------------------------------------------------------------------------
+# 8. Approval queue (Phase 3, Step 3): approve.py records a human decision on every proposal.
+# ---------------------------------------------------------------------------
+[approval]
+exception_days = 10                          # an exception keeps the risky access this long, then EXPIRES and the proposal comes back
