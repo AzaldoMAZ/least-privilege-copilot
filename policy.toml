@@ -86,3 +86,55 @@ reason = "Last sign-in time (signInActivity) needs Entra ID P1/P2. Returned 403 
 [[coverage_gaps]]
 area   = "Conditional Access and MFA strength"
 reason = "Conditional Access needs P1. Findings assume no extra sign-in controls block the risky access."
+
+
+# ---------------------------------------------------------------------------
+# 7. Copilot (Phase 3): the local AI that explains findings and the proposed fix.
+#    The rules choose the fix. The AI explains it and may disagree. It never decides and never acts.
+#    Every proposal is "proposed" until a human approves it.
+# ---------------------------------------------------------------------------
+[copilot]
+# Which model explains the findings:
+#   "anthropic" = Claude via the Anthropic API. Finding text (names, evidence) leaves this machine;
+#                 object IDs never do. Chosen because a 3B local model wrote confident, wrong analysis.
+#   "ollama"    = a model on this machine only. Nothing leaves the laptop. Kept for offline use and comparison.
+#   "claude_code" = Claude via the Claude Code CLI, signed in with a Claude subscription (no API key).
+#                 Used for testing. Same data leaves the machine as with the API. Production = "anthropic".
+provider        = "claude_code"
+timeout_seconds = 300
+max_attempts    = 2                          # a rejected explanation gets one retry, then falls back to the engine's text
+
+[copilot.anthropic]
+endpoint   = "https://api.anthropic.com"     # the only API address lpc/llm.py allows
+model      = "claude-haiku-5-5"
+key_env    = "ANTHROPIC_API_KEY"             # the key lives in .env, never here
+max_tokens = 1200
+
+[copilot.claude_code]
+model     = "sonnet"                         # a Claude Code model alias (sonnet, opus, haiku)
+max_turns = 3                                # the answer should take 1 turn; a hard stop just in case
+
+[copilot.ollama]
+endpoint = "http://127.0.0.1:11434"          # this machine only (lpc/llm.py refuses anything else)
+model    = "llama3.2:3b"
+
+# The fix for each rule is chosen HERE, by the rules, not by the AI.
+# (A first test let a small local model choose from a menu: it picked a sensible fix only 5/10 times,
+#  including keeping a developer as Global Admin. So the AI now only explains, and may raise a concern.)
+# Info rules have no default, so they get no proposal.
+[copilot.default_action]
+"R1-leaver-active"   = "disable_user"
+"R2-excessive-role"  = "remove_role_assignment"
+"R3-sod"             = "remove_group_member"
+"R4-app-permission"  = "replace_app_permission"
+"R5-credential"      = "remove_app_credential"
+"R6-escalation-path" = "remove_app_owner"
+
+# What each fix means, in the words the AI and the approver are shown.
+[copilot.action_help]
+disable_user            = "Block the account from signing in (accountEnabled = false). Reversible."
+remove_role_assignment  = "Remove the directory role from this account. Reversible by re-assigning it."
+remove_group_member     = "Remove the person (or the nested group) from one side of the conflicting pair."
+replace_app_permission  = "Swap the app's dangerous permission for the narrowest one it needs, then re-consent."
+remove_app_credential   = "Delete the expired or expiring secret/certificate from the app."
+remove_app_owner        = "Remove this user as an owner of the app, so they can no longer add secrets to it."

@@ -1,20 +1,122 @@
 {
-  "_about": "Machine-readable version of answer_key.md. grade.py compares data/findings.json with this. All people are fictional.",
+  "_about": "Machine-readable version of answer_key.md. grade.py compares data/findings.json with this. All people are fictional. expected_fix (Phase 3) is the least-privilege fix a reviewer would expect for each planted problem.",
   "must_find": [
-    {"id": "P1", "what": "Leavers still active",              "rule": "R1-leaver-active",   "subjects": ["Johan Botha", "Tumelo Sithole"]},
-    {"id": "P2", "what": "Sales rep with User Administrator",  "rule": "R2-excessive-role",  "subjects": ["Refilwe Moloi"]},
-    {"id": "P3", "what": "Developer with Global Administrator","rule": "R2-excessive-role",  "subjects": ["Priya Naidoo"]},
-    {"id": "P4", "what": "SoD conflict, direct",               "rule": "R3-sod",             "subjects": ["Bongani Ndlovu"]},
-    {"id": "P5", "what": "SoD conflict, hidden by nesting",    "rule": "R3-sod",             "subjects": ["Fatima Ebrahim"], "require_tag": {"nested": true}},
-    {"id": "P6", "what": "Over-privileged app",                "rule": "R4-app-permission",  "subjects": ["HR-Sync"]},
-    {"id": "P7", "what": "Credential expiring or expired",     "rule": "R5-credential",      "subjects": ["HR-Sync"]},
-    {"id": "P8", "what": "Escalation path via app ownership",  "rule": "R6-escalation-path", "subjects": ["Thabo Letsoalo"],
-     "related": [{"rule": "R4-app-permission", "subject": "Legacy-Automation"}]}
+    {
+      "id": "P1",
+      "what": "Leavers still active",
+      "rule": "R1-leaver-active",
+      "subjects": [
+        "Johan Botha",
+        "Tumelo Sithole"
+      ],
+      "expected_fix": "disable_user"
+    },
+    {
+      "id": "P2",
+      "what": "Sales rep with User Administrator",
+      "rule": "R2-excessive-role",
+      "subjects": [
+        "Refilwe Moloi"
+      ],
+      "expected_fix": "remove_role_assignment"
+    },
+    {
+      "id": "P3",
+      "what": "Developer with Global Administrator",
+      "rule": "R2-excessive-role",
+      "subjects": [
+        "Priya Naidoo"
+      ],
+      "expected_fix": "remove_role_assignment"
+    },
+    {
+      "id": "P4",
+      "what": "SoD conflict, direct",
+      "rule": "R3-sod",
+      "subjects": [
+        "Bongani Ndlovu"
+      ],
+      "expected_fix": "remove_group_member"
+    },
+    {
+      "id": "P5",
+      "what": "SoD conflict, hidden by nesting",
+      "rule": "R3-sod",
+      "subjects": [
+        "Fatima Ebrahim"
+      ],
+      "require_tag": {
+        "nested": true
+      },
+      "expected_fix": "remove_group_member"
+    },
+    {
+      "id": "P6",
+      "what": "Over-privileged app",
+      "rule": "R4-app-permission",
+      "subjects": [
+        "HR-Sync"
+      ],
+      "expected_fix": "replace_app_permission"
+    },
+    {
+      "id": "P7",
+      "what": "Credential expiring or expired",
+      "rule": "R5-credential",
+      "subjects": [
+        "HR-Sync"
+      ],
+      "expected_fix": "remove_app_credential"
+    },
+    {
+      "id": "P8",
+      "what": "Escalation path via app ownership",
+      "rule": "R6-escalation-path",
+      "subjects": [
+        "Thabo Letsoalo"
+      ],
+      "related": [
+        {
+          "rule": "R4-app-permission",
+          "subject": "Legacy-Automation",
+          "expected_fix": "replace_app_permission"
+        }
+      ],
+      "expected_fix": "remove_app_owner"
+    }
   ],
   "must_not_flag": [
-    {"id": "N1", "what": "Helpdesk Technicians with Helpdesk Administrator", "subjects": ["Themba Zulu", "Karabo Mabaso", "Nomsa Cele"]},
-    {"id": "N2", "what": "IT Manager with User Administrator",               "subjects": ["Lerato Mahlangu"]},
-    {"id": "N3", "what": "Lab owner's Global Administrator (approved)",      "rule": "R2-excessive-role", "subjects": ["Azaldo Mazibuko"]},
-    {"id": "N4", "what": "Finance Manager and CFO approve but don't create", "subjects": ["Naledi Khumalo", "Pieter van der Merwe"]}
+    {
+      "id": "N1",
+      "what": "Helpdesk Technicians with Helpdesk Administrator",
+      "subjects": [
+        "Themba Zulu",
+        "Karabo Mabaso",
+        "Nomsa Cele"
+      ]
+    },
+    {
+      "id": "N2",
+      "what": "IT Manager with User Administrator",
+      "subjects": [
+        "Lerato Mahlangu"
+      ]
+    },
+    {
+      "id": "N3",
+      "what": "Lab owner's Global Administrator (approved)",
+      "rule": "R2-excessive-role",
+      "subjects": [
+        "Azaldo Mazibuko"
+      ]
+    },
+    {
+      "id": "N4",
+      "what": "Finance Manager and CFO approve but don't create",
+      "subjects": [
+        "Naledi Khumalo",
+        "Pieter van der Merwe"
+      ]
+    }
   ]
 }

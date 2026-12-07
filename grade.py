@@ -9,16 +9,23 @@ Compares data/findings.json (from engine.py) with answer_key.json and reports:
   * FALSE ALARM  legitimate setups (N1-N4) it wrongly flagged
   * UNEXPECTED   other non-Info findings that match nothing in the key (to review by hand)
 Info findings are notes, not accusations, so they never count as false alarms.
+
+If data/proposals.json exists (Phase 3, explain.py), it also grades the Copilot:
+  * FIX OK / WRONG FIX  the proposed fix matches the answer key's expected_fix
+  * AI agrees / AI concern / AI failed  how the local model reacted to each fix
+The Copilot section is a report only: the exit code still reflects the engine score.
 """
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import sys
 
 FINDINGS = os.path.join("data", "findings.json")
 KEY = "answer_key.json"
+PROPOSALS = os.path.join("data", "proposals.json")
 
 
 def main() -> int:
@@ -73,8 +80,71 @@ def main() -> int:
           f"·  unexpected {len(unexpected)}")
     print("Perfect score." if caught == total and false_alarms == 0 and not unexpected else
           "Not perfect yet: check the MISSED / FALSE ALARM lines above.")
+    if os.path.exists(PROPOSALS):
+        grade_copilot(key)
+        compare_models(key)
     return 0 if caught == total and false_alarms == 0 else 1
 
+
+def grade_copilot(key: dict) -> None:
+    """Phase 3: are the proposed fixes right, and how did the AI react to them?"""
+    with open(PROPOSALS, encoding="utf-8") as f:
+        props = json.load(f)["proposals"]
+    expected = []                                       # (id, rule, subject, expected_fix)
+    for p in key["must_find"]:
+        for s in p["subjects"]:
+            expected.append((p["id"], p["rule"], s, p.get("expected_fix")))
+        for r in p.get("related", []):
+            expected.append((p["id"], r["rule"], r["subject"], r.get("expected_fix")))
+
+    print(f"\nCopilot proposals ({PROPOSALS})")
+    right = agree = concern = failed = graded = 0
+    for pid, rule, subj, want in expected:
+        match = [x for x in props if x["rule"] == rule and x["subject_name"] == subj]
+        if not match or not want:
+            continue
+        x = match[0]
+        graded += 1
+        ok = x["action"] == want
+        right += ok
+        e = x.get("explanation")
+        if not e:
+            failed += 1
+            ai = "AI failed (engine text used)"
+        elif e.get("agrees"):
+            agree += 1
+            ai = "AI agrees"
+        else:
+            concern += 1
+            ai = f"AI concern: {e.get('concern', '')[:70]}"
+        print(f"  {'FIX OK' if ok else 'WRONG FIX':<9} {pid}  {subj:<20} {x['action']:<24} {ai}")
+    if not graded:
+        print("  no proposals match the answer key (run explain.py)")
+        return
+    print(f"\nCOPILOT  correct fixes {right}/{graded}  ·  AI agreed {agree}  ·  AI concerns {concern}"
+          f"  ·  AI failed {failed}")
+    print("Fixes come from the rules; AI concerns are shown to the approver and change nothing.")
+
+
+
+def compare_models(key: dict) -> None:
+    """Side by side: one line per model that has a data/proposals-<model>.json from explain.py."""
+    files = sorted(glob.glob(os.path.join("data", "proposals-*.json")))
+    if len(files) < 2:
+        return
+    planted = {(p["rule"], s) for p in key["must_find"] for s in p["subjects"]}
+    planted |= {(r["rule"], r["subject"]) for p in key["must_find"] for r in p.get("related", [])}
+    print("\nModels compared on the planted problems (fixes always come from the rules)")
+    print(f"  {'MODEL':<20} {'EXPLAINED':>9} {'AGREED':>7} {'CONCERNS':>9} {'FAILED':>7}  DATA LEFT MACHINE")
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        ps = [x for x in d["proposals"] if (x["rule"], x["subject_name"]) in planted]
+        ex = [x for x in ps if x.get("explanation")]
+        agreed = sum(1 for x in ex if x["explanation"].get("agrees"))
+        print(f"  {d.get('model', '?'):<20} {len(ex):>5}/{len(ps):<3} {agreed:>7} {len(ex) - agreed:>9} "
+              f"{len(ps) - len(ex):>7}  {'yes' if d.get('data_left_machine') else 'no'}")
+    print("  On correct planted fixes, a concern is a false alarm: fewer is better.")
 
 if __name__ == "__main__":
     sys.exit(main())

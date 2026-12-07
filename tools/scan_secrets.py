@@ -6,6 +6,7 @@ about to commit and blocks the commit if it finds something that looks like:
 
   * an Entra ID (Azure AD) client secret
   * a GitHub token
+  * an Anthropic API key (sk-ant-...)
   * a private key block
   * a password / secret / token assigned in code or config
   * a tenant ID written next to the word "tenant"
@@ -41,6 +42,10 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "Private key block",
         re.compile(r"(-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----)"),
+    ),
+    (
+        "Anthropic API key",
+        re.compile(r"\b(sk-ant-[A-Za-z0-9_\-]{20,})"),
     ),
     (
         "Secret/password/token assignment",
