@@ -26,6 +26,18 @@ import sys
 FINDINGS = os.path.join("data", "findings.json")
 KEY = "answer_key.json"
 PROPOSALS = os.path.join("data", "proposals.json")
+DECISIONS = os.path.join("data", "decisions.json")
+
+
+def fixed_by_executor() -> set[tuple[str, str]]:
+    """(rule, subject) pairs that execute.py fixed AND the read-only collector verified.
+    A planted problem that is gone because WE fixed it counts as handled, not missed."""
+    if not os.path.exists(DECISIONS):
+        return set()
+    with open(DECISIONS, encoding="utf-8") as f:
+        decisions = json.load(f)
+    return {(d["rule"], d["subject_name"]) for d in decisions.values()
+            if d.get("status") == "executed" and d.get("verified_by") == "collector"}
 
 
 def main() -> int:
@@ -42,20 +54,25 @@ def main() -> int:
 
     print(f"grade.py - findings from snapshot #{report['snapshot_id']} vs {KEY}\n")
     print("Planted problems (must find)")
-    caught = 0
+    caught, fixed_count = 0, 0
+    fixed = fixed_by_executor()
     for p in key["must_find"]:
-        hits = []
+        hits, was_fixed = [], []
         for subj in p["subjects"]:
             match = [x for x in real if x["rule"] == p["rule"] and x["subject_name"] == subj
                      and all(x["tags"].get(k) == v for k, v in p.get("require_tag", {}).items())]
-            hits.append(bool(match))
+            done = not match and (p["rule"], subj) in fixed
+            hits.append(bool(match) or done)
+            was_fixed.append(done)
             used.update(x["id"] for x in match)
         for r in p.get("related", []):
             used.update(x["id"] for x in real if x["rule"] == r["rule"] and x["subject_name"] == r["subject"])
         ok = all(hits)
         caught += ok
-        found = [s for s, h in zip(p["subjects"], hits) if h]
-        print(f"  {'CAUGHT' if ok else 'MISSED':<7} {p['id']}  {p['what']:<38} "
+        fixed_count += ok and any(was_fixed)
+        found = [s + (" - fixed by execute.py" if f else "") for s, h, f in zip(p["subjects"], hits, was_fixed) if h]
+        label = ("FIXED" if any(was_fixed) else "CAUGHT") if ok else "MISSED"
+        print(f"  {label:<7} {p['id']}  {p['what']:<38} "
               f"({len(found)}/{len(p['subjects'])}: {', '.join(found) or 'none'})")
 
     print("\nLegitimate setups (must NOT flag)")
@@ -76,6 +93,9 @@ def main() -> int:
         print("  none")
 
     total, clean = len(key["must_find"]), len(key["must_not_flag"]) - false_alarms
+    if fixed_count:
+        print(f"\n  ({fixed_count} planted problem(s) no longer in the tenant because execute.py fixed them "
+              f"and the read-only collector verified it)")
     print(f"\nSCORE  caught {caught}/{total}  ·  false alarms {false_alarms}/{len(key['must_not_flag'])}  "
           f"·  unexpected {len(unexpected)}")
     print("Perfect score." if caught == total and false_alarms == 0 and not unexpected else

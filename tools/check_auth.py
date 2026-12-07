@@ -4,6 +4,7 @@ exactly what it is allowed to do.
 
     python tools/check_auth.py collector
     python tools/check_auth.py seeder
+    python tools/check_auth.py executor
 
 What it does:
   1. Reads TENANT_ID and the app's client ID + secret from .env
@@ -20,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 
 import msal
@@ -39,8 +41,8 @@ def decode_jwt_payload(token: str) -> dict:
 
 def main() -> int:
     which = (sys.argv[1] if len(sys.argv) > 1 else "collector").lower()
-    if which not in ("collector", "seeder"):
-        print("Usage: python tools/check_auth.py [collector|seeder]")
+    if which not in ("collector", "seeder", "executor"):
+        print("Usage: python tools/check_auth.py [collector|seeder|executor]")
         return 2
 
     load_dotenv()
@@ -54,6 +56,16 @@ def main() -> int:
                if not v or v.startswith("your-")]
     if missing:
         print(f"Missing in .env: {', '.join(missing)}")
+        return 1
+
+    # IDs are always GUIDs. If not, something else (often the secret) was pasted there.
+    # Stop before Microsoft's error message can echo the value to the screen.
+    guid = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    bad = [n for n, v in [("TENANT_ID", tenant), (f"{which.upper()}_CLIENT_ID", client_id)]
+           if not guid.fullmatch(v)]
+    if bad:
+        print(f"In .env, {', '.join(bad)} is not a valid ID (format xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). "
+              "Check you didn't paste the secret there. (The value is not shown on purpose.)")
         return 1
 
     app = msal.ConfidentialClientApplication(

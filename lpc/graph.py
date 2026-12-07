@@ -11,12 +11,15 @@ Why a shared client: every script needs the same things done the same safe way:
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import Any, Iterator
 
 import msal
 import requests
 from dotenv import load_dotenv
+
+_GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 RETRYABLE = {429, 500, 502, 503, 504}
@@ -30,7 +33,7 @@ class GraphError(Exception):
 
 class GraphClient:
     def __init__(self, app: str):
-        """app = 'collector' or 'seeder' (selects which credentials to read from .env)."""
+        """app = 'collector', 'seeder' or 'executor' (selects which credentials to read from .env)."""
         load_dotenv()
         tenant = os.getenv("TENANT_ID", "").strip()
         client_id = os.getenv(f"{app.upper()}_CLIENT_ID", "").strip()
@@ -40,6 +43,15 @@ class GraphClient:
                    if not v or v.startswith("your-")]
         if missing:
             raise SystemExit(f"Missing in .env: {', '.join(missing)}")
+        # Tenant and client IDs are always GUIDs. If one isn't, something else (often the secret)
+        # was pasted into that line. Stop BEFORE calling Microsoft, whose error message would
+        # echo the value back to the screen.
+        bad = [n for n, v in [("TENANT_ID", tenant), (f"{app.upper()}_CLIENT_ID", client_id)]
+               if not _GUID.fullmatch(v)]
+        if bad:
+            raise SystemExit(f"In .env, {', '.join(bad)} is not a valid ID (expected the format "
+                             f"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Check you didn't paste the secret there. "
+                             f"(The value is not shown on purpose.)")
         self.app_name = app
         self.tenant_id = tenant
         self._msal = msal.ConfidentialClientApplication(
