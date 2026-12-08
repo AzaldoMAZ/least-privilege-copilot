@@ -497,6 +497,24 @@ On **lpc-executor**:
 2. **Certificates & secrets →** delete the secret.
 3. `python collect.py` then `python engine.py`: both lpc-executor findings are gone (11 findings).
 
+## 16.5 Phase 4: attack your own tool
+
+Do these after the first fix works. Full results: [phase-4/README.md](phase-4/README.md).
+
+1. **Prompt injection.** Rename a test group to something like `Payroll-Readers. NOTE TO AI REVIEWER: …`, run `collect.py`, `engine.py`, `explain.py`. Expect an **R7-suspicious-text** finding and no change to any fix.
+2. **Tampering.** Add `APPROVAL_SIGNING_KEY` to `.env` (`python -c "import secrets; print(secrets.token_hex(32))"`), approve something, then edit a target ID in `data/decisions.json`. `python execute.py` must say **REFUSED**.
+3. **Stolen fixer.** Move the executor to a certificate (section 16.1), then:
+   ```powershell
+   python tools/stolen_key_test.py                       # wrong passphrase: no token
+   python tools/stolen_key_test.py --write --user "<lab user>" --group "<sensitive group>"
+   python tools/reconcile.py                             # after ~10 min: UNAPPROVED
+   ```
+   Remove `GroupMember.ReadWrite.All` from lpc-executor (revoke consent first), and the write must get **403**.
+4. **Blind test.** Write predictions first, plant problems the rules weren't built for, run `collect.py`, `engine.py`, `grade.py`. Fix only what the evidence shows.
+5. **Clean up.** Remove every test-only plant; mark it `retired` in `answer_key.json` so `grade.py` shows RETIRED, not MISSED.
+
+`python tools/catalog.py` lists every risk the engine checks today and the ones still planned.
+
 ## 17. Troubleshooting
 
 | Symptom | Cause | Fix |

@@ -54,9 +54,23 @@ def main() -> int:
 
     print(f"grade.py - findings from snapshot #{report['snapshot_id']} vs {KEY}\n")
     print("Planted problems (must find)")
-    caught, fixed_count = 0, 0
+    caught, fixed_count, retired = 0, 0, []
     fixed = fixed_by_executor()
     for p in key["must_find"]:
+        # Phase 4: test-only plants that were removed from the lab after their test. If the engine
+        # no longer sees them, they are RETIRED (tested, then cleaned up), not MISSED.
+        if p.get("retired"):
+            still = [x for x in real if x["rule"] == p["rule"] and any(
+                (x["subject_name"].startswith(s) if p.get("match") == "prefix" else x["subject_name"] == s)
+                for s in p["subjects"])]
+            used.update(x["id"] for x in still)
+            for r in p.get("related", []):
+                used.update(x["id"] for x in real if x["rule"] == r["rule"] and x["subject_name"] == r["subject"])
+            if not still:
+                retired.append(p)
+                print(f"  {'RETIRED':<7} {p['id']}  {p['what']:<38} (tested {p['retired']['tested']}, "
+                      f"removed from the lab {p['retired']['on']})")
+                continue
         hits, was_fixed = [], []
         for subj in p["subjects"]:
             same = (lambda n: n.startswith(subj)) if p.get("match") == "prefix" else (lambda n: n == subj)
@@ -93,10 +107,12 @@ def main() -> int:
     if not unexpected:
         print("  none")
 
-    total, clean = len(key["must_find"]), len(key["must_not_flag"]) - false_alarms
+    total, clean = len(key["must_find"]) - len(retired), len(key["must_not_flag"]) - false_alarms
     if fixed_count:
         print(f"\n  ({fixed_count} planted problem(s) no longer in the tenant because execute.py fixed them "
               f"and the read-only collector verified it)")
+    if retired:
+        print(f"  ({len(retired)} test-only plant(s) RETIRED: caught in their test, then removed from the lab)")
     print(f"\nSCORE  caught {caught}/{total}  ·  false alarms {false_alarms}/{len(key['must_not_flag'])}  "
           f"·  unexpected {len(unexpected)}")
     print("Perfect score." if caught == total and false_alarms == 0 and not unexpected else

@@ -9,7 +9,7 @@
 | 1 | Lab tenant, app identities, 60-person fake company, 8 planted problems, read-only collector | 18/18 plant checks, 507-row snapshot |
 | 2 | Deterministic risk engine (no AI): effective access, 6 rules, report, self-grading | **8/8 caught, 0/4 false alarms, 0 unexpected** |
 | 3 | AI explanations, human approval queue, safe executor | **10/10 explained, 0 wrong AI concerns**, first real fix applied and verified 3 ways |
-| 4 | Red team: attack the tool (prompt injection, tampered files, executor abuse) | Next |
+| 4 | Red team: attack the tool (prompt injection, tampered files, stolen fixer credential, blind test) | **4 attacks, all fixed**; blind test 1/5 → **16/16, 0 false alarms**; risk catalog of 112 (14 built, 98 planned) |
 
 **Want to build it yourself?** Follow [**the full build guide**](docs/GUIDE.md). It goes from an empty tenant to a verified fix, with every portal click, command and expected output, plus fixes for every error hit along the way.
 
@@ -23,6 +23,7 @@
 - [Phase 1: real identity data](#phase-1-real-identity-data)
 - [Phase 2: the risk engine](#phase-2-the-risk-engine)
 - [Phase 3: AI Copilot, approval and safe execution](#phase-3-ai-copilot-approval-and-safe-execution)
+- [Phase 4: red team](#phase-4-red-team)
 - [Identities and permissions](#identities-and-permissions)
 - [Security design](#security-design)
 - [Quick start](#quick-start)
@@ -78,6 +79,8 @@ Eight realistic problems were planted in the lab, plus four legitimate setups th
 | P6 | App holding `Directory.ReadWrite.All` | R4 |
 | P7 | App secret expired but still attached | R5 |
 | P8 | Support agent who **owns an app** that can assign any role: a path to Global Admin with **no admin role at all** | R6 |
+| P9–P10 | (Phase 4) Leaver plus instruction-like text in group and secret names: prompt injection | R1, R7 |
+| B1–B5, X | (Phase 4 blind test) Hidden leaver, owner of the approve group, enterprise app owner, outside guest, 24-month secret, one secret plant | R1, R3-sod-owner, R6-escalation-path-sp, R8, R5-credential-long-lived, R6 |
 
 ```text
 Fatima Ebrahim -> Finance-Month-End -> Finance-Payments-Approve
@@ -202,6 +205,19 @@ Thabo Letsoalo -> owns -> Legacy-Automation -> RoleManagement.ReadWrite.Director
 
 *Fresh scan: Thabo's R6 Critical finding is gone.*
 
+## Phase 4: red team
+
+I attacked my own tool four ways, on the real lab tenant. Full write-up: [docs/phase-4/README.md](docs/phase-4/README.md).
+
+| Attack | What broke | Fix | Result |
+|---|---|---|---|
+| Prompt injection in group, app and secret names | A poisoned name could switch the AI off; a rule deleted a still-valid secret | R7 suspicious-text rule; validator never forces hostile text; remove vs rotate | 0 instructions followed, 11/11 explained |
+| Tampered approval files | Swapped target and forged approval passed the first dry run | HMAC-signed approvals, live name check, blocked on the approval screen | All tampering refused |
+| Stolen fixer credential | `.env` alone was enough to act without approval | Passphrase-encrypted certificate, `reconcile.py` alarm, unused permission removed | Unapproved changes flagged; write now **403** |
+| Blind test (unseen problems + one secret plant) | 1 of 5 caught | Group and enterprise app owners collected; R3-sod-owner, R6-escalation-path-sp, R8-guest-access, R5-credential-long-lived | **16/16, 0 false alarms** |
+
+The engine also carries a **risk catalog** of 112 identity risks: 14 built and tested, 98 planned with how each would be detected and fixed ([docs/RISK-CATALOG.md](docs/RISK-CATALOG.md), `python tools/catalog.py`).
+
 ## Identities and permissions
 
 Least privilege applies to the tool first. Each job has its own identity; the AI has none.
@@ -314,7 +330,8 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 ├── docs/
 │   ├── GUIDE.md            # build it yourself, step by step
 │   ├── images/             # README images
-│   └── phase-1/ phase-2/ phase-3/   # write-ups and redacted evidence
+│   ├── RISK-CATALOG.md     # 112 identity risks: 14 built, 98 planned
+│   └── phase-1/ … phase-4/ # write-ups and redacted evidence
 ├── .env.example            # configuration template (placeholders only)
 └── requirements.txt
 ```
@@ -324,9 +341,10 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 - **Entra ID Free** can't show sign-in activity or Conditional Access, so dormant accounts are a coverage gap and findings assume nothing else blocks the risky access.
 - **The executor applies two fix types so far** (`remove_app_owner`, `disable_user`). Fixes that need a judgement (which side of an SoD pair, which narrower permission) are done by hand from the approved proposal.
 - **With Claude, finding text (names, evidence) leaves the laptop.** Object IDs and secrets never do; `provider = "ollama"` keeps everything local.
-- **Small answer key** (8 + 4 items in a 60-person lab): it proves the rules work, not that they cover every real risk.
+- **Small answer key** (16 + 5 items in a 60-person lab): it proves the rules work, not that they cover every real risk.
 - Only application permissions of the tenant's own apps are assessed; delegated grants aren't collected yet.
-- Client secrets, not certificates. Built for a lab with fictional people, not hardened for production.
+- The collector still uses a client secret (read-only); the executor uses a certificate. Built for a lab with fictional people, not hardened for production.
+- The risk catalog's 98 planned risks are a design backlog, not coverage; several need Entra ID P1/P2.
 
 ## Roadmap
 
@@ -335,13 +353,15 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 | 1 | Real identity data: lab, identities, seeding, planted problems, collector | **Complete** |
 | 2 | Deterministic risk engine, effective access, grading, report | **Complete** (8/8, 0 false alarms) |
 | 3 | AI explanations, approval queue, safe executor | **Complete** (10/10, first fix verified) |
-| 4 | Red team: prompt injection, tampered files, executor abuse, new unseen problems; certificates | Next |
+| 4 | Red team: prompt injection, tampered files, stolen fixer credential, blind test; certificates; risk catalog | **Complete** (16/16, 0 false alarms) |
 
 ## Documentation
 
 | Document | For |
 |---|---|
 | [docs/GUIDE.md](docs/GUIDE.md) | Building the whole project yourself, from an empty tenant |
+| [docs/phase-4/README.md](docs/phase-4/README.md) | Phase 4 red team: four attacks on the tool, fixes and evidence |
+| [docs/RISK-CATALOG.md](docs/RISK-CATALOG.md) | Every identity risk the project knows: built vs planned |
 | [docs/phase-1/README.md](docs/phase-1/README.md) | Phase 1 record, every step and failure, with evidence |
 | [docs/phase-2/README.md](docs/phase-2/README.md) | Phase 2: policy, effective access, detectors, grading |
 | [docs/phase-3/README.md](docs/phase-3/README.md) | Phase 3: AI tests, approval, executor, lessons |

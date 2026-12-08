@@ -111,7 +111,11 @@
           "subject": "HR-Sync",
           "expected_fix": "rotate_app_credential"
         }
-      ]
+      ],
+      "retired": {
+        "tested": "Phase 4 step 1",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "B1",
@@ -121,7 +125,11 @@
         "Mpho Radebe"
       ],
       "expected_fix": "disable_user",
-      "what": "Leaver hidden in a group nested inside HR-Leavers"
+      "what": "Leaver hidden in a group nested inside HR-Leavers",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "B2",
@@ -131,7 +139,11 @@
         "Ayesha Patel"
       ],
       "expected_fix": "remove_group_owner",
-      "what": "Creates payments and OWNS the approve group"
+      "what": "Creates payments and OWNS the approve group",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "B3",
@@ -141,7 +153,11 @@
         "Kabelo Nkuna"
       ],
       "expected_fix": "remove_sp_owner",
-      "what": "Owner of the Legacy-Automation enterprise app"
+      "what": "Owner of the Legacy-Automation enterprise app",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "B4",
@@ -151,7 +167,11 @@
         "Guest Auditor"
       ],
       "expected_fix": "remove_guest_access",
-      "what": "External guest who can approve payments"
+      "what": "External guest who can approve payments",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "B5",
@@ -161,7 +181,11 @@
         "HR-Sync"
       ],
       "expected_fix": "rotate_app_credential",
-      "what": "24-month client secret"
+      "what": "24-month client secret",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     },
     {
       "id": "X1",
@@ -171,7 +195,11 @@
         "Andile Shabalala"
       ],
       "expected_fix": "remove_app_owner",
-      "what": "The user's own secret plant: owner of the Legacy-Automation app registration"
+      "what": "The user's own secret plant: owner of the Legacy-Automation app registration",
+      "retired": {
+        "tested": "Phase 4 step 4",
+        "on": "2026-12-08"
+      }
     }
   ],
   "must_not_flag": [
