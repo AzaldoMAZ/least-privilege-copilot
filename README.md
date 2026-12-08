@@ -210,7 +210,7 @@ Least privilege applies to the tool first. Each job has its own identity; the AI
 |---|---|---|---|
 | `lpc-collector` | `User.Read.All`, `Group.Read.All`, `RoleManagement.Read.Directory`, `Application.Read.All`, `AuditLog.Read.All` | 90 days | collect, verify, execute (re-check and verify) |
 | `lpc-seeder` | `User.ReadWrite.All`, `Group.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `Application.ReadWrite.All` | **deleted** (retired) | seed, teardown |
-| `lpc-executor` | Everyday: `User.EnableDisableAccount.All`, `User.Read.All`, `GroupMember.ReadWrite.All`. Powerful permissions (e.g. `Application.ReadWrite.All`) **only for a session**, then revoked | **1 day**, deleted after use | execute |
+| `lpc-executor` | Everyday: `User.EnableDisableAccount.All`, `User.Read.All` (`GroupMember.ReadWrite.All` removed in Phase 4: no fix used it). Powerful permissions (e.g. `Application.ReadWrite.All`) **only for a session**, then revoked | **No secret.** Certificate only (30 days), private key encrypted with a passphrase typed at run time | execute |
 | AI model | **none**: no token, no tools, no `.env`, no object IDs | — | explain |
 
 
@@ -224,9 +224,9 @@ The engine reports the project's own identities too: while `lpc-executor` held `
 
 | Area | Controls |
 |---|---|
-| Secrets | Only in a git-ignored `.env`; validated on load; never printed; IDs checked to be GUIDs **before** calling Microsoft (so a secret pasted into the wrong line can't be echoed back); `.cursorignore` keeps AI editors out |
+| Secrets | Executor: **certificate only**, key stored outside the project and encrypted with a passphrase that is never saved; scripts refuse to run if an executor secret exists. Other apps: only in a git-ignored `.env`; validated on load; never printed; IDs checked to be GUIDs **before** calling Microsoft (so a secret pasted into the wrong line can't be echoed back); `.cursorignore` keeps AI editors out |
 | Repository | Pre-commit scanner (secrets, tokens, Anthropic keys, tenant IDs, real domains, personal emails) + GitHub push protection. `data/`, `logs/`, `exports/` and manifests are git-ignored |
-| Writes | Dry run by default; typed confirmation (`APPLY`, `DELETE`, `APPROVE`, the subject's name); idempotent; re-check before change; tenant guard; roll-back records; append-only JSONL audit logs; verification by a different, read-only identity |
+| Writes | `tools/reconcile.py` compares Microsoft's audit log with signed executions and flags any executor change made outside the pipeline; dry run by default; typed confirmation (`APPLY`, `DELETE`, `APPROVE`, the subject's name); idempotent; re-check before change; tenant guard; roll-back records; append-only JSONL audit logs; verification by a different, read-only identity |
 | AI | No tools or credentials; data minimised (no IDs); directory text wrapped as untrusted data with `<`/`>` neutralised; endpoint allowlist (`127.0.0.1` or `https://api.anthropic.com` only); structured output; validation, retry, fallback; every call logged |
 | Claude Code (test provider) | Run with all tools disabled (`--tools ""`), no MCP, no slash commands, no saved session, from an empty temp folder, with secret-looking environment variables stripped |
 
@@ -264,6 +264,9 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 | `python explain.py` (`--fresh`, `--rule R6`, `--limit 3`) | AI explanations → `data/proposals.json` | No |
 | `python approve.py` / `--status` / `--status --as-of YYYY-MM-DD` | Decide / view / preview expiries | No |
 | `python execute.py` / `--only "Name" --apply` | Dry run / apply one approved fix (type the name) | `--apply` only |
+| `python tools/make_cert.py executor` | Make the executor's certificate (encrypted key in `%USERPROFILE%\.lpc`) | No |
+| `python tools/stolen_key_test.py` / `--write --user .. --group ..` / `--cleanup` | Play a thief with the executor credential (lab only; write adds then removes) | `--write`/`--cleanup` only |
+| `python tools/reconcile.py` (`--days 30`, `--debug`) | Flag executor changes with no signed approval | No |
 | `python tools/scan_secrets.py` | Scan staged files for secrets (the hook runs it) | No |
 
 ## Testing and results
@@ -279,6 +282,8 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 | Copilot v1–v4 | 5/10 → generic → wrong → **Claude 10/10, 0 concerns** |
 | `approve.py` exception expiry | Expiry previewed and recorded; item returns to the queue |
 | `execute.py` (fake Graph, then real tenant) | Wrong name cancels; Thabo removed; verified by collector, Entra audit log and re-scan |
+
+| Phase 4 step 3: stolen executor credential | Key without passphrase: no token. A leftover client secret was refused. Key + passphrase: read 62 users and added a leaver to `Finance-Payments-Approve` with no approval. `reconcile.py`: 1 approved, 2 **UNAPPROVED**. After removing `GroupMember.ReadWrite.All`: **403** |
 
 **Not yet tested:** `teardown.py` against the real tenant; no automated test suite or CI yet.
 

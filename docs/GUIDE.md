@@ -430,22 +430,25 @@ Same steps as section 6, with these differences:
 | Setting | Value |
 |---|---|
 | Name | `lpc-executor` |
-| Everyday permissions (application) | `User.EnableDisableAccount.All`, `User.Read.All` (needed together to disable accounts), `GroupMember.ReadWrite.All` |
+| Everyday permissions (application) | `User.EnableDisableAccount.All`, `User.Read.All` (needed together to disable accounts). Do **not** add `GroupMember.ReadWrite.All`: no fix uses it, and Phase 4 showed a thief would |
 | **Session-only** permission for the app-owner fix | `Application.ReadWrite.All`, removed straight after (16.4) |
-| Secret | expiry **Custom → tomorrow** |
+| Credential | **Certificate, not a secret** (Phase 4): `python tools/make_cert.py executor`, then upload the `.cer` under Certificates & secrets → Certificates |
 
 Add to `.env`:
 
 ```
 EXECUTOR_CLIENT_ID=<the 36-character Application (client) ID>
-EXECUTOR_CLIENT_SECRET=<the secret Value>
+EXECUTOR_CERT_KEY=C:\Users\<you>\.lpc\lpc-executor-key.pem
+EXECUTOR_CERT=C:\Users\<you>\.lpc\lpc-executor.cer
 ```
+
+These are file paths, not secrets. The key is encrypted; you type its passphrase each run. If an `EXECUTOR_CLIENT_SECRET` line exists, every script refuses to start.
 
 ```powershell
 python tools/check_auth.py executor
 ```
 
-**You should see** 4 permissions and `200 OK`. If you see `is not a valid ID ... Check you didn't paste the secret there`, the ID line holds something that isn't an ID; the value is deliberately not printed.
+**You should see** `using a certificate`, the permissions (2 everyday, +1 during a session) and `200 OK`. If you see `is not a valid ID ... Check you didn't paste the secret there`, the ID line holds something that isn't an ID; the value is deliberately not printed.
 
 ### 16.2 Dry run, then apply (Thabo, P8)
 

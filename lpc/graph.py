@@ -19,6 +19,8 @@ import msal
 import requests
 from dotenv import load_dotenv
 
+from lpc.credentials import client_credential
+
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
@@ -37,9 +39,7 @@ class GraphClient:
         load_dotenv()
         tenant = os.getenv("TENANT_ID", "").strip()
         client_id = os.getenv(f"{app.upper()}_CLIENT_ID", "").strip()
-        secret = os.getenv(f"{app.upper()}_CLIENT_SECRET", "").strip()
-        missing = [n for n, v in [("TENANT_ID", tenant), (f"{app.upper()}_CLIENT_ID", client_id),
-                                  (f"{app.upper()}_CLIENT_SECRET", secret)]
+        missing = [n for n, v in [("TENANT_ID", tenant), (f"{app.upper()}_CLIENT_ID", client_id)]
                    if not v or v.startswith("your-")]
         if missing:
             raise SystemExit(f"Missing in .env: {', '.join(missing)}")
@@ -54,8 +54,10 @@ class GraphClient:
                              f"(The value is not shown on purpose.)")
         self.app_name = app
         self.tenant_id = tenant
+        self.client_id = client_id
+        credential, self.credential_kind = client_credential(app)
         self._msal = msal.ConfidentialClientApplication(
-            client_id=client_id, client_credential=secret,
+            client_id=client_id, client_credential=credential,
             authority=f"https://login.microsoftonline.com/{tenant}")
         self._token: str | None = None
         self._token_expires = 0.0

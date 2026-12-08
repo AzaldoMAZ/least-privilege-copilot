@@ -7,7 +7,8 @@ exactly what it is allowed to do.
     python tools/check_auth.py executor
 
 What it does:
-  1. Reads TENANT_ID and the app's client ID + secret from .env
+  1. Reads TENANT_ID and the app's client ID + credential from .env
+     (a secret, or for the executor a passphrase-protected certificate)
   2. Asks Microsoft for an access token using the *client credentials* flow
      (application access: the app signs in as itself, no person involved)
   3. Reads the permissions ("roles") written inside the token
@@ -27,6 +28,9 @@ import sys
 import msal
 import requests
 from dotenv import load_dotenv
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from lpc.credentials import client_credential  # noqa: E402
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 
@@ -48,11 +52,8 @@ def main() -> int:
     load_dotenv()
     tenant = os.getenv("TENANT_ID", "").strip()
     client_id = os.getenv(f"{which.upper()}_CLIENT_ID", "").strip()
-    secret = os.getenv(f"{which.upper()}_CLIENT_SECRET", "").strip()
-
     missing = [n for n, v in [("TENANT_ID", tenant),
-                              (f"{which.upper()}_CLIENT_ID", client_id),
-                              (f"{which.upper()}_CLIENT_SECRET", secret)]
+                              (f"{which.upper()}_CLIENT_ID", client_id)]
                if not v or v.startswith("your-")]
     if missing:
         print(f"Missing in .env: {', '.join(missing)}")
@@ -68,9 +69,10 @@ def main() -> int:
               "Check you didn't paste the secret there. (The value is not shown on purpose.)")
         return 1
 
+    credential, kind = client_credential(which)   # executor: certificate only (Phase 4 step 3)
     app = msal.ConfidentialClientApplication(
         client_id=client_id,
-        client_credential=secret,
+        client_credential=credential,
         authority=f"https://login.microsoftonline.com/{tenant}",
     )
     # ".default" = "give me whatever application permissions an admin consented to"
@@ -86,7 +88,7 @@ def main() -> int:
     claims = decode_jwt_payload(token)
     roles = sorted(claims.get("roles", []))
 
-    print(f"Signed in as the '{which}' app (application access, no user).")
+    print(f"Signed in as the '{which}' app (application access, no user) using a {kind}.")
     print(f"  token expires in: {result.get('expires_in')} seconds")
     print(f"  tenant in token matches .env: {claims.get('tid') == tenant}")
     print(f"  permissions inside the token ({len(roles)}):")
