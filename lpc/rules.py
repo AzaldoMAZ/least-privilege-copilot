@@ -173,6 +173,27 @@ def sod_conflicts(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
                 recommendation="Remove the person from one side. If nested, review why the inner group sits "
                                "inside the outer one.",
                 tags={"key": rule["name"], "nested": nested}))
+        # Phase 4 (blind test B2): a group OWNER can add themselves to that group at any time,
+        # so owning one side counts the same as being in it.
+        reach_a = {u: f"member via {s.path_text(u, p)}" for u, p in ma.items()}
+        reach_b = {u: f"member via {s.path_text(u, p)}" for u, p in mb.items()}
+        for side, gid, reach in (("a", ga, reach_a), ("b", gb, reach_b)):
+            for owner in s.group_owners.get(gid, []):
+                if owner in s.users:
+                    reach.setdefault(owner, "OWNER (can add themselves at any time)")
+        for uid in (set(reach_a) & set(reach_b)) - (set(ma) & set(mb)):
+            out.append(Finding(
+                rule="R3-sod-owner", severity=rule.get("severity", "High"),
+                title=f"SoD conflict through group ownership: {rule['name']}",
+                subject_id=uid, subject_name=s.name(uid),
+                evidence=[f"'{rule['group_a']}': {reach_a[uid]}", f"'{rule['group_b']}': {reach_b[uid]}",
+                          "Group owners can change the group's members, including adding themselves",
+                          rule.get("why", "")],
+                assumptions=["The business system trusts these Entra groups for create and approve rights"],
+                not_checked=["Whether the owner has ever changed the membership (check the audit log)"],
+                recommendation="Remove them as owner of the group. Groups that grant sensitive rights should be "
+                               "owned by IT or the control owner, not by someone who uses the access.",
+                tags={"key": rule["name"]}))
     return out
 
 
@@ -224,15 +245,37 @@ def overprivileged_apps(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
 def credentials(s: Snapshot, policy: dict, ug: dict, now: dt.datetime | None = None) -> list[Finding]:
     now = now or dt.datetime.now(dt.timezone.utc)
     warn = policy["apps"]["credential_warning_days"]
+    max_days = policy["apps"].get("credential_max_lifetime_days")
+    tools = set(policy["apps"]["known_tool_apps"])
+    tool_warn = policy["apps"].get("tool_credential_warning_days", warn)
     out = []
     for c in s.credentials:
         end = _parse(c.get("expires_at"))
         if not end:
             continue
-        days = (end - now).days
-        if days > warn:
-            continue
         app = s.apps.get(c["app_object_id"], {})
+        days = (end - now).days
+        start = _parse(c.get("starts_at"))
+        lifetime = (end - start).days if start else None
+        # Phase 4 (blind test B5): a credential valid for years is a key that works for years if it leaks.
+        if max_days and lifetime and lifetime > max_days and end > now:
+            out.append(Finding(
+                rule="R5-credential-long-lived", severity="Medium",
+                title=f"App credential valid for {lifetime} days",
+                subject_id=c["app_object_id"], subject_name=app.get("display_name") or c["app_object_id"],
+                evidence=[f"{c['kind'].capitalize()} '{c.get('name') or c['key_id']}' runs "
+                          f"{c['starts_at'][:10]} to {c['expires_at'][:10]}",
+                          f"Policy maximum: {max_days} days"],
+                assumptions=["If the secret leaks, it keeps working until it expires"],
+                not_checked=["Where the secret is stored", "Whether anything uses it yet"],
+                recommendation=f"Replace it with a credential of at most {max_days} days, ideally a certificate "
+                               "or managed identity, then delete this one.",
+                tags={"key": c["key_id"]}))
+        # Phase 4: our own tools use deliberately short-lived certificates (30 days), so the normal
+        # 30-day warning would fire for their whole life. Warn them only in the last few days.
+        limit = tool_warn if (app.get("display_name") or "") in tools else warn
+        if days > limit:
+            continue
         expired = end <= now
         # Phase 4: an EXPIRED secret can simply be removed; a still-valid one must be ROTATED first
         # (deleting it could break whatever still uses it). Different situation, different rule.
@@ -266,17 +309,23 @@ def escalation_paths(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
         if (sp.get("display_name") or "") in tools:
             continue
         app_oid = app_by_appid.get(sp.get("app_id"))
-        for owner in s.app_owners.get(app_oid, []):
+        # Phase 4 (blind test B3 + the user's own plant): owners of the ENTERPRISE APP (service principal)
+        # can add credentials to it too, so they reach the same permission as app registration owners.
+        owned = [(o, "app registration") for o in s.app_owners.get(app_oid, [])]
+        owned += [(o, "enterprise app") for o in s.sp_owners.get(p["sp_id"], [])
+                  if o not in s.app_owners.get(app_oid, [])]
+        for owner, via in owned:
             if owner not in s.users or owner.lower() in exempt:
                 continue
             roles = [s.roles.get(a["role_id"]) for a in s.role_assignments if a["principal_id"] == owner]
             out.append(Finding(
-                rule="R6-escalation-path", severity="Critical",
+                rule="R6-escalation-path" if via == "app registration" else "R6-escalation-path-sp",
+                severity="Critical",
                 title="Path to Global Administrator through app ownership",
                 subject_id=owner, subject_name=s.name(owner),
-                path=f"{s.name(owner)} -> owns -> {sp.get('display_name')} -> {p['permission']} "
+                path=f"{s.name(owner)} -> owns {via} -> {sp.get('display_name')} -> {p['permission']} "
                      f"-> can assign Global Administrator",
-                evidence=[f"Owner of app '{sp.get('display_name')}'",
+                evidence=[f"Owner of the {via} '{sp.get('display_name')}'",
                           f"The app holds '{p['permission']}' (admin-consented)",
                           f"Job title: {s.users[owner].get('job_title') or '(none)'}",
                           f"Directory roles held directly: {', '.join(r for r in roles if r) or 'none'}"],
@@ -285,7 +334,7 @@ def escalation_paths(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
                              "Access for workload identities, a premium feature)"],
                 not_checked=["App management policies", "Whether the owner has ever added a credential"],
                 recommendation="Remove the user as owner, and replace the app's permission with the least it needs.",
-                tags={"key": sp.get("display_name") or ""}))
+                tags={"key": sp.get("display_name") or "", "via": via}))
     return out
 
 
@@ -328,8 +377,44 @@ def suspicious_text(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# R8 - Guests (external accounts) with sensitive access (Phase 4, blind test B4)
+# ---------------------------------------------------------------------------
+def guests(s: Snapshot, policy: dict, ug: dict) -> list[Finding]:
+    cfg = policy.get("guests", {})
+    sensitive = set(cfg.get("sensitive_groups", []))
+    sensitive |= {x[k] for x in policy.get("sod", []) for k in ("group_a", "group_b")}
+    out = []
+    for uid, u in s.users.items():
+        if (u.get("user_type") or "").lower() != "guest":
+            continue
+        where = []
+        for gname in sorted(sensitive):
+            gid = s.group_by_name.get(gname)
+            path = s.effective_members(gid).get(uid) if gid else None
+            if path is not None:
+                where.append(f"Member of '{gname}' via: {s.path_text(uid, path)}")
+            if gid and uid in s.group_owners.get(gid, []):
+                where.append(f"Owner of '{gname}'")
+        roles = [s.roles.get(a["role_id"], a["role_id"]) for a in s.role_assignments if a["principal_id"] == uid]
+        where += [f"Holds directory role '{r}'" for r in roles]
+        if not where:
+            continue
+        out.append(Finding(
+            rule="R8-guest-access", severity="High",
+            title="External guest with sensitive access",
+            subject_id=uid, subject_name=s.name(uid),
+            evidence=["userType = Guest (an account from outside the company)"] + where,
+            assumptions=["The guest's home organisation controls their password and MFA, not you"],
+            not_checked=["Whether the invitation was accepted", "Who invited them and why (audit log)"],
+            recommendation="Remove the guest from sensitive groups and roles. If they truly need it, "
+                           "use a time-limited access review instead.",
+            tags={"key": "guest"}))
+    return out
+
+
 DETECTORS = [leavers, excessive_roles, sod_conflicts, overprivileged_apps, credentials, escalation_paths,
-             suspicious_text]
+             suspicious_text, guests]
 
 
 def run_all(s: Snapshot, policy: dict) -> list[Finding]:

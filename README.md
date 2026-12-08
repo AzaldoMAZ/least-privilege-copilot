@@ -267,6 +267,7 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 | `python tools/make_cert.py executor` | Make the executor's certificate (encrypted key in `%USERPROFILE%\.lpc`) | No |
 | `python tools/stolen_key_test.py` / `--write --user .. --group ..` / `--cleanup` | Play a thief with the executor credential (lab only; write adds then removes) | `--write`/`--cleanup` only |
 | `python tools/reconcile.py` (`--days 30`, `--debug`) | Flag executor changes with no signed approval | No |
+| `python tools/catalog.py` (`--built`, `--planned`, `--area APP`, `--id PRV-05`, `--md`) | Identity risk catalog: 14 built and tested, 98 planned with detection and fix | No |
 | `python tools/scan_secrets.py` | Scan staged files for secrets (the hook runs it) | No |
 
 ## Testing and results
@@ -284,6 +285,8 @@ Requires Python 3.11+, Git, and a **test** Entra ID tenant where you are Global 
 | `execute.py` (fake Graph, then real tenant) | Wrong name cancels; Thabo removed; verified by collector, Entra audit log and re-scan |
 
 | Phase 4 step 3: stolen executor credential | Key without passphrase: no token. A leftover client secret was refused. Key + passphrase: read 62 users and added a leaver to `Finance-Payments-Approve` with no approval. `reconcile.py`: 1 approved, 2 **UNAPPROVED**. After removing `GroupMember.ReadWrite.All`: **403** |
+
+| Phase 4 step 4: blind test (5 designed plants + 1 secret plant by the user) | Before: 1 of 5 designed plants caught, plus a false alarm on our own certificate. After collecting group and enterprise app owners and adding R3-sod-owner, R6-escalation-path-sp, R8-guest-access, R5-credential-long-lived: **16/16 caught, 0/5 false alarms, Copilot 16/16** |
 
 **Not yet tested:** `teardown.py` against the real tenant; no automated test suite or CI yet.
 

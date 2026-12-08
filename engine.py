@@ -60,6 +60,9 @@ def main() -> int:
     print("\nNot assessed (coverage gaps):")
     for g in policy.get("coverage_gaps", []):
         print(f"  - {g['area']}: {g['reason']}")
+    from lpc.risk_catalog import BUILT, CATALOG
+    print(f"\nRisk catalog: {len(BUILT)} of {len(CATALOG)} known identity risks are checked today "
+          f"(the rest are planned). See: python tools/catalog.py")
     print(f"\nFull detail (evidence, assumptions, not checked) written to {OUT}. Nothing was changed.")
     return 0
 

@@ -14,6 +14,8 @@ What it collects, and from which Graph endpoint:
   admin role assignments        GET /roleManagement/directory/roleAssignments
   app registrations + creds     GET /applications            (credential metadata only)
   app owners                    GET /applications/{id}/owners
+  group owners (Phase 4)        GET /groups/{id}/owners
+  enterprise app owners (Ph. 4) GET /servicePrincipals/{id}/owners   (our own apps only)
   service principals            GET /servicePrincipals
   app permissions granted       GET /servicePrincipals/{id}/appRoleAssignments  (our own apps)
 
@@ -95,6 +97,11 @@ def main() -> int:
                 members.append({**base(), "group_id": x["id"], "member_id": m["id"],
                                 "member_kind": KIND.get(m.get("@odata.type"), m.get("@odata.type", "other"))})
         save("memberships", members, "direct group memberships")
+        gowners = []
+        for x in groups:                       # Phase 4: owners can add themselves to the group
+            for o in g.get_all(f"/groups/{x['id']}/owners?$select=id"):
+                gowners.append({**base(), "group_id": x["id"], "owner_id": o["id"]})
+        save("group_owners", gowners, "group owners")
 
         # 3. admin roles
         roles = list(g.get_all("/roleManagement/directory/roleDefinitions?$select=id,displayName,isBuiltIn,templateId"))
@@ -136,6 +143,15 @@ def main() -> int:
                                      "owned_by_tenant": int((s.get("appOwnerOrganizationId") or "").lower()
                                                             == g.tenant_id.lower())} for s in sps],
              "service principals")
+
+        # 5b. owners of OUR OWN apps' service principals (enterprise apps). Phase 4: they can act as the app too.
+        spowners = []
+        for s in sps:
+            if (s.get("appOwnerOrganizationId") or "").lower() != g.tenant_id.lower():
+                continue
+            for o in g.get_all(f"/servicePrincipals/{s['id']}/owners?$select=id"):
+                spowners.append({**base(), "sp_id": s["id"], "owner_id": o["id"]})
+        save("sp_owners", spowners, "enterprise app owners")
 
         # 6. application permissions granted to OUR OWN apps (Microsoft's built-in apps are out of scope)
         role_names = {(s["id"], r["id"]): r.get("value") for s in sps for r in s.get("appRoles") or []}

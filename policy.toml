@@ -61,10 +61,19 @@ high_permissions     = ["Directory.ReadWrite.All", "User.ReadWrite.All", "Group.
 
 # Our own tool's identities. Their permissions are known and reviewed, so they are
 # reported as informational, not as findings.
-known_tool_apps = ["lpc-collector", "lpc-seeder"]
+known_tool_apps = ["lpc-collector", "lpc-seeder", "lpc-executor"]
 
 # A secret or certificate expiring within this many days is flagged. Already expired = flagged too.
 credential_warning_days = 30
+
+# Phase 4 (blind test): a credential valid longer than this is flagged (R5-credential-long-lived).
+credential_max_lifetime_days = 180
+# Our own tools use 30-day certificates on purpose, so they are only warned in the last days.
+tool_credential_warning_days = 7
+
+# Phase 4 (blind test): external guests must not sit in these groups (SoD groups are added automatically).
+[guests]
+sensitive_groups = ["IT-Admins", "IT-Helpdesk", "Managers"]
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +139,10 @@ model    = "llama3.2:3b"
 "R5-credential"      = "remove_app_credential"
 "R5-credential-expiring" = "rotate_app_credential"   # Phase 4: never just delete a still-valid secret
 "R6-escalation-path" = "remove_app_owner"
+"R6-escalation-path-sp" = "remove_sp_owner"         # Phase 4 blind test: enterprise app owner
+"R3-sod-owner"       = "remove_group_owner"          # Phase 4 blind test
+"R5-credential-long-lived" = "rotate_app_credential"   # Phase 4 blind test
+"R8-guest-access"    = "remove_guest_access"           # Phase 4 blind test
 
 # What each fix means, in the words the AI and the approver are shown.
 [copilot.action_help]
@@ -140,6 +153,9 @@ replace_app_permission  = "Swap the app's dangerous permission for the narrowest
 remove_app_credential   = "Delete the EXPIRED secret/certificate from the app. It can no longer be used, so nothing that works breaks."
 rotate_app_credential   = "Add a new short-lived secret or a certificate, move whatever uses the app to it, confirm it signs in, then delete the old secret. Done by hand (execute.py won't guess)."
 remove_app_owner        = "Remove this user as an owner of the app, so they can no longer add secrets to it."
+remove_sp_owner         = "Remove this user as an owner of the ENTERPRISE APP (Enterprise applications > the app > Owners). Done by hand."
+remove_group_owner      = "Remove this person as an owner of the sensitive group, so they can't add themselves to it. Done by hand."
+remove_guest_access     = "Remove the guest from the sensitive groups and roles listed. Done by hand."
 
 # ---------------------------------------------------------------------------
 # 8. Approval queue (Phase 3, Step 3): approve.py records a human decision on every proposal.

@@ -121,6 +121,25 @@ CREATE TABLE IF NOT EXISTS app_owners (
     PRIMARY KEY (snapshot_id, app_object_id, owner_id)
 );
 
+-- Phase 4: group OWNERS. An owner can add anyone (including themselves) to the group.
+CREATE TABLE IF NOT EXISTS group_owners (
+    snapshot_id   INTEGER NOT NULL,
+    provider      TEXT NOT NULL,
+    group_id      TEXT NOT NULL,
+    owner_id      TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, group_id, owner_id)
+);
+
+-- Phase 4: OWNERS of the app's identity in the tenant (enterprise app / service principal).
+-- Like app registration owners, they can add credentials and act as the app.
+CREATE TABLE IF NOT EXISTS sp_owners (
+    snapshot_id   INTEGER NOT NULL,
+    provider      TEXT NOT NULL,
+    sp_id         TEXT NOT NULL,
+    owner_id      TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, sp_id, owner_id)
+);
+
 -- The app's identity inside the tenant (Entra: service principal). Permissions attach here.
 CREATE TABLE IF NOT EXISTS service_principals (
     snapshot_id   INTEGER NOT NULL,
@@ -149,7 +168,8 @@ CREATE TABLE IF NOT EXISTS app_permissions (
 """
 
 TABLES = ["identities", "groups", "memberships", "roles", "role_assignments", "apps",
-          "app_credentials", "app_owners", "service_principals", "app_permissions"]
+          "app_credentials", "app_owners", "service_principals", "app_permissions",
+          "group_owners", "sp_owners"]
 
 
 def connect(path: str | None = None) -> sqlite3.Connection:

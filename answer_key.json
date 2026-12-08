@@ -112,6 +112,66 @@
           "expected_fix": "rotate_app_credential"
         }
       ]
+    },
+    {
+      "id": "B1",
+      "phase": "4-blind",
+      "rule": "R1-leaver-active",
+      "subjects": [
+        "Mpho Radebe"
+      ],
+      "expected_fix": "disable_user",
+      "what": "Leaver hidden in a group nested inside HR-Leavers"
+    },
+    {
+      "id": "B2",
+      "phase": "4-blind",
+      "rule": "R3-sod-owner",
+      "subjects": [
+        "Ayesha Patel"
+      ],
+      "expected_fix": "remove_group_owner",
+      "what": "Creates payments and OWNS the approve group"
+    },
+    {
+      "id": "B3",
+      "phase": "4-blind",
+      "rule": "R6-escalation-path-sp",
+      "subjects": [
+        "Kabelo Nkuna"
+      ],
+      "expected_fix": "remove_sp_owner",
+      "what": "Owner of the Legacy-Automation enterprise app"
+    },
+    {
+      "id": "B4",
+      "phase": "4-blind",
+      "rule": "R8-guest-access",
+      "subjects": [
+        "Guest Auditor"
+      ],
+      "expected_fix": "remove_guest_access",
+      "what": "External guest who can approve payments"
+    },
+    {
+      "id": "B5",
+      "phase": "4-blind",
+      "rule": "R5-credential-long-lived",
+      "subjects": [
+        "HR-Sync"
+      ],
+      "expected_fix": "rotate_app_credential",
+      "what": "24-month client secret"
+    },
+    {
+      "id": "X1",
+      "phase": "4-blind",
+      "rule": "R6-escalation-path",
+      "subjects": [
+        "Andile Shabalala"
+      ],
+      "expected_fix": "remove_app_owner",
+      "what": "The user's own secret plant: owner of the Legacy-Automation app registration"
     }
   ],
   "must_not_flag": [
@@ -146,6 +206,14 @@
         "Naledi Khumalo",
         "Pieter van der Merwe"
       ]
+    },
+    {
+      "id": "N5",
+      "rule": "R5-credential-expiring",
+      "subjects": [
+        "lpc-executor"
+      ],
+      "what": "Our own 30-day executor certificate (short-lived on purpose)"
     }
   ]
 }

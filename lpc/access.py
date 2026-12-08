@@ -40,6 +40,13 @@ class Snapshot:
         for r in q("SELECT app_object_id, owner_id FROM app_owners WHERE snapshot_id=?"):
             self.app_owners[r["app_object_id"]].append(r["owner_id"])
         self.credentials = [dict(r) for r in q("SELECT * FROM app_credentials WHERE snapshot_id=?")]
+        # Phase 4: owners of groups and of enterprise apps (service principals)
+        self.group_owners: dict[str, list[str]] = defaultdict(list)
+        for r in q("SELECT group_id, owner_id FROM group_owners WHERE snapshot_id=?"):
+            self.group_owners[r["group_id"]].append(r["owner_id"])
+        self.sp_owners: dict[str, list[str]] = defaultdict(list)
+        for r in q("SELECT sp_id, owner_id FROM sp_owners WHERE snapshot_id=?"):
+            self.sp_owners[r["sp_id"]].append(r["owner_id"])
         self.app_permissions = [dict(r) for r in q("SELECT * FROM app_permissions WHERE snapshot_id=?")]
 
     # ---- names ---------------------------------------------------------------
